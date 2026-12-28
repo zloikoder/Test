@@ -1,4 +1,4 @@
-const APP_VERSION = '7.6.0';
+const APP_VERSION = '7.6.1';
 
 const HTML_ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 function escHtml(str) {
@@ -453,15 +453,15 @@ function attachSwipeToDismiss(overlayId, containerId, onClose) {
 
     if (shouldClose) {
       closing = true;
-      container.style.transition = 'transform 0.18s ease-out';
-      ov.style.transition = 'opacity 0.18s ease-out';
+      container.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
+      ov.style.transition = 'opacity 0.22s ease-out';
       container.style.transform = 'translateY(105%)';
       ov.style.opacity = '0';
       setTimeout(() => {
         closing = false;
         resetModalSwipeStyles(ov, container);
         onClose();
-      }, 180);
+      }, 240);
     } else {
       container.style.transition = 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)';
       ov.style.transition = 'opacity 0.22s ease';
@@ -733,6 +733,116 @@ function openDatePicker(currentISO, title, onSelect) {
   draw();
 }
 
+function openDateRangePicker(startISO, endISO, title, onSelect) {
+  let rStart = startISO || toDateStr(state.viewYear, state.viewMonth, 1);
+  let rEnd = endISO || rStart;
+  if (rEnd < rStart) { const tmp = rStart; rStart = rEnd; rEnd = tmp; }
+  let pickingEnd = false;
+  let initDt = parseDateStr(rStart);
+  let py = Math.max(MIN_YEAR, Math.min(MAX_YEAR, initDt.getFullYear()));
+  let pm = initDt.getMonth();
+
+  const draw = () => {
+    const canPrev = !(py <= MIN_YEAR && pm === 0);
+    const canNext = !(py >= MAX_YEAR && pm === 11);
+    const daysInM = getDaysInMonth(py, pm);
+    const firstDow = (new Date(py, pm, 1).getDay() + 6) % 7;
+    const daysCount = Math.max(1, Math.round(Math.abs(parseDateStr(rEnd) - parseDateStr(rStart)) / 86400000) + 1);
+
+    let grid = '';
+    for (let i = 0; i < firstDow; i++) grid += `<div></div>`;
+    for (let d = 1; d <= daysInM; d++) {
+      const ds = toDateStr(py, pm, d);
+      const rf = getRFDayInfo(ds);
+      const isEdge = (ds === rStart || ds === rEnd);
+      const isInRange = (ds > rStart && ds < rEnd);
+      let style = '';
+      if (isEdge) {
+        style = `background:var(--primary);color:#fff;font-weight:800;`;
+      } else if (isInRange) {
+        style = `background:var(--primary-soft);color:var(--primary);font-weight:800;`;
+      } else if (rf.isOfficialOff) {
+        style = `background:var(--rose-soft);color:var(--rose);font-weight:700;`;
+      } else {
+        style = `background:var(--surface-2);color:var(--text);font-weight:600;`;
+      }
+      grid += `<button type="button" data-dpr-d="${ds}" style="height:36px;border:none;border-radius:11px;cursor:pointer;font-size:12px;font-family:inherit;${style}">${d}</button>`;
+    }
+
+    const head = `
+      <div class="row-between">
+        <div>
+          <h3 style="margin:0;font-size:16px;font-weight:800;">📅 ${escHtml(title || 'Выбор периода')}</h3>
+          <div class="text-xs text-muted">${pickingEnd ? 'Теперь выбери дату окончания' : 'Выбери начало, затем конец периода'}</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="dpr-close">✕</button>
+      </div>
+    `;
+    const body = `
+      <div class="dp-range-summary">
+        <div class="dp-range-pill ${!pickingEnd ? 'active' : ''}">${formatRuDate(rStart)}</div>
+        <span class="text-xs text-muted font-bold">→</span>
+        <div class="dp-range-pill ${pickingEnd ? 'active' : ''}">${formatRuDate(rEnd)}</div>
+      </div>
+      <div class="row-between" style="margin-bottom:10px;background:var(--surface-2);padding:5px 8px;border-radius:14px;">
+        <button id="dpr-prev" class="btn btn-ghost btn-sm" ${!canPrev ? 'disabled' : ''}>‹</button>
+        <span class="font-extrabold text-sm">${MONTH_NAMES[pm]} ${py}</span>
+        <button id="dpr-next" class="btn btn-ghost btn-sm" ${!canNext ? 'disabled' : ''}>›</button>
+      </div>
+      <div class="grid-7" style="margin-bottom:5px;">
+        ${WEEKDAYS_MON.map((w, i) => `<div style="text-align:center;font-size:10px;font-weight:700;color:${i >= 5 ? 'var(--rose)' : 'var(--text-soft)'};">${w}</div>`).join('')}
+      </div>
+      <div class="grid-7">${grid}</div>
+    `;
+    const rangeLbl = rStart === rEnd ? `${formatRuDate(rStart)} (1 дн.)` : `${formatRuDate(rStart)} — ${formatRuDate(rEnd)} (${daysCount} дн.)`;
+    const foot = `
+      <div class="grid-2">
+        <button id="dpr-cancel" class="btn btn-ghost">Отмена</button>
+        <button id="dpr-confirm" class="btn btn-primary" style="font-size:11.5px;">Подтвердить: ${rangeLbl}</button>
+      </div>
+    `;
+
+    showSubModal(head, body, foot, () => {
+      document.getElementById('dpr-close').onclick = closeSubModal;
+      document.getElementById('dpr-cancel').onclick = closeSubModal;
+      document.getElementById('dpr-prev').onclick = () => {
+        if (!canPrev) return;
+        if (pm === 0) { py--; pm = 11; } else pm--;
+        draw();
+      };
+      document.getElementById('dpr-next').onclick = () => {
+        if (!canNext) return;
+        if (pm === 11) { py++; pm = 0; } else pm++;
+        draw();
+      };
+      document.querySelectorAll('[data-dpr-d]').forEach(b => {
+        b.onclick = () => {
+          const clicked = b.dataset.dprD;
+          if (!pickingEnd) {
+            rStart = clicked;
+            rEnd = clicked;
+            pickingEnd = true;
+          } else {
+            if (clicked < rStart) {
+              rEnd = rStart;
+              rStart = clicked;
+            } else {
+              rEnd = clicked;
+            }
+            pickingEnd = false;
+          }
+          draw();
+        };
+      });
+      document.getElementById('dpr-confirm').onclick = () => {
+        closeSubModal();
+        onSelect(rStart, rEnd);
+      };
+    });
+  };
+  draw();
+}
+
 function openMonthYearPicker() {
   const years = [];
   for (let yr = MIN_YEAR; yr <= MAX_YEAR; yr++) years.push(yr);
@@ -897,7 +1007,7 @@ function renderMonthBar(animClass = '') {
       <button id="cal-prev" class="month-arrow" ${!canPrev ? 'disabled' : ''}>‹</button>
       <div class="month-bar-center ${animClass}">
         <button id="month-title-pick" class="month-title-btn">${MONTH_NAMES[m]} ${y} <span style="font-size:11px;opacity:0.6;">▾</span></button>
-        ${!isDefault ? `<button id="jump-today" class="btn btn-soft btn-sm">Сегодня</button>` : ''}
+        ${!isDefault ? `<button type="button" id="jump-today" class="btn btn-soft btn-sm month-today-btn">Текущий месяц</button>` : ''}
       </div>
       <button id="cal-next" class="month-arrow" ${!canNext ? 'disabled' : ''}>›</button>
     </div>
@@ -952,22 +1062,35 @@ function buildDayCellHtml(ds, isNextMonth, payoutMap, forceStatus = null) {
 
   const payPill = (cv.showPayouts && pBadges.length) ? `<div class="day-pay-pill" style="background:${hexToRgba(c.payout, 0.2)};color:${c.payout};">${pBadges[0]}</div>` : '';
   const shortBadge = (rf.isShortened && status === 'work') ? `<span class="day-short-badge" style="background:${hexToRgba(c.work, 0.18)};color:${accent};">−1ч</span>` : '';
+  const hasNote = !!(ov.note || '').trim();
+  const noteDot = hasNote ? `<span class="day-note-dot" style="background:${accent};" title="${escHtml(ov.note.trim())}"></span>` : '';
+  const lblLongClass = lbl && lbl.length >= 10 ? ' is-long' : '';
+  let otBadgeText = '';
+  if (ov.overtimeHours > 0) {
+    const otRule = ov.overtimeRule || 'tk';
+    const otH = ov.overtimeHours;
+    if (otRule === '1.5') otBadgeText = `+${otH}ч×1.5`;
+    else if (otRule === '2.0') otBadgeText = `+${otH}ч×2`;
+    else if (otRule === '1.0') otBadgeText = `+${otH}ч×1`;
+    else if (otRule === 'comp') otBadgeText = `+${otH}ч отг`;
+    else otBadgeText = otH <= 2 ? `+${otH}ч×1.5` : `+${otH}ч ТК`;
+  }
   const opVal = isNextMonth ? (NEXT_MONTH_OPACITY[cv.nextMonthTransparency] || 0.42) : 1;
 
   return `
     <button class="day-cell" data-date="${ds}" data-next="${isNextMonth ? '1' : '0'}" style="background:${bg};border-color:${border};opacity:${opVal};">
       <div class="day-top">
         <span class="day-num" style="color:${status === 'off' && !rf.isHoliday ? 'var(--text-muted)' : accent};">${dayNum}</span>
-        ${shortBadge}
+        ${(shortBadge || noteDot) ? `<span class="day-top-right">${noteDot}${shortBadge}</span>` : ''}
       </div>
       ${payPill}
       <div class="day-mid">
         ${cv.showEmojis && emoji ? `<span class="day-emo">${escHtml(emoji)}</span>` : ''}
-        ${cv.showTitle && lbl ? `<span class="day-lbl" style="color:${accent};">${escHtml(lbl)}</span>` : ''}
+        ${cv.showTitle && lbl ? `<span class="day-lbl${lblLongClass}" style="color:${accent};">${escHtml(lbl)}</span>` : ''}
       </div>
       <div class="day-bot">
         ${timeHtml}
-        ${ov.overtimeHours > 0 ? `<span class="day-ot" style="background:${hexToRgba(c.work, 0.22)};color:${c.work};">+${ov.overtimeHours}ч</span>` : ''}
+        ${otBadgeText ? `<span class="day-ot" style="background:${hexToRgba(c.work, 0.22)};color:${c.work};">${otBadgeText}</span>` : ''}
       </div>
     </button>
   `;
@@ -1365,8 +1488,9 @@ function renderMoneyTab() {
                 <div class="text-sm font-bold" style="color:var(--text);">${formatRuDate(o.date)} • +${o.hours} ч</div>
                 <div class="text-xs text-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${o.formula}${ovNote ? ` • ${escHtml(ovNote)}` : ''}</div>
               </button>
-              <div style="display:flex;align-items:center;gap:7px;flex-shrink:0;">
+              <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
                 <span class="font-bold ${o.rule === 'comp' ? 'text-muted text-xs' : 'text-primary'}">${payText}</span>
+                <button type="button" data-edit-overtime="${o.date}" class="btn btn-soft btn-sm" title="Редактировать переработку">✎</button>
                 <button type="button" data-del-overtime="${o.date}" class="btn btn-danger btn-sm" title="Удалить переработку">✕</button>
               </div>
             </div>
@@ -1835,6 +1959,7 @@ function renderTrackingTab() {
               <span class="text-xs text-muted">Нажми, чтобы изменить</span>
             </div>
           ` : ''}
+          ${t.note ? `<div class="text-xs text-muted trip-note-line">📝 ${escHtml(t.note)}</div>` : ''}
         </button>
       `).join('') : `<div class="text-xs text-muted" style="text-align:center;">Командировок пока нет.</div>`}
     </div>
@@ -1891,6 +2016,7 @@ function openTripOnlyModal(editTrip = null) {
   const isEdit = !!editTrip;
   const stdH = getStdShiftHours();
   let city = isEdit ? editTrip.city : '';
+  let note = isEdit ? (editTrip.note || '') : '';
   let allowance = isEdit ? Math.max(0, parseNumberOrDefault(editTrip.dailyAllowance, getDefaultTripAllowance())) : getDefaultTripAllowance();
   let d1Val = isEdit ? editTrip.startDate : toDateStr(state.viewYear, state.viewMonth, 10);
   let d2Val = isEdit ? editTrip.endDate : toDateStr(state.viewYear, state.viewMonth, 12);
@@ -1970,6 +2096,7 @@ function openTripOnlyModal(editTrip = null) {
              <div class="text-xs text-muted">Каждый выходной день можно также настроить отдельно в Календаре.</div>
            </div>
          ` : ''}
+         <div class="field"><label>Заметка (необязательно)</label><input id="tr-note" type="text" enterkeyhint="done" class="input" value="${escHtml(note)}" placeholder="Например, объект / задача" /></div>
          <div class="grid-2">
            <div class="field"><label>С даты</label><button id="tr-d1" class="picker-btn"><span>${formatRuDate(d1Val)}</span><span>📅</span></button></div>
            <div class="field"><label>По дату</label><button id="tr-d2" class="picker-btn"><span>${formatRuDate(d2Val)}</span><span>📅</span></button></div>
@@ -1980,15 +2107,23 @@ function openTripOnlyModal(editTrip = null) {
          ${isEdit ? `<button id="tr-del" class="btn btn-danger btn-confirm">Удалить</button>` : ''}
        </div>`,
       () => {
-        const sync = () => { city = document.getElementById('tr-city').value; };
+        const sync = () => {
+          city = document.getElementById('tr-city').value;
+          const nEl = document.getElementById('tr-note');
+          if (nEl) note = nEl.value;
+        };
         document.getElementById('m-close').onclick = closeModal;
         document.querySelectorAll('#modal-sheet [data-help]').forEach(b => { b.onclick = () => openHelp(b.dataset.help); });
         document.getElementById('tr-allow-btn').onclick = () => { sync(); openNumPad({ title: 'Суточные', unit: '₽/день', value: allowance, onConfirm: v => { allowance = v; draw(); } }); };
         const wHrsBtn = document.getElementById('tr-whrs-btn');
         if (wHrsBtn) wHrsBtn.onclick = () => { sync(); openNumPad({ title: 'Часов работы / дороги', unit: 'ч', value: weekendHours, allowDecimal: true, min: 0.5, max: 24, onConfirm: v => { weekendHours = v > 0 ? v : stdH; draw(); } }); };
         document.querySelectorAll('[data-trwp]').forEach(b => { b.onclick = () => { sync(); weekendPay = b.dataset.trwp; draw(); }; });
-        document.getElementById('tr-d1').onclick = () => { sync(); openDatePicker(d1Val, 'Начало командировки', v => { d1Val = v; if (d2Val < v) d2Val = v; draw(); }); };
-        document.getElementById('tr-d2').onclick = () => { sync(); openDatePicker(d2Val, 'Конец командировки', v => { d2Val = v; draw(); }); };
+        const openTripRange = () => {
+          sync();
+          openDateRangePicker(d1Val, d2Val, 'Даты командировки', (s, e) => { d1Val = s; d2Val = e; draw(); });
+        };
+        document.getElementById('tr-d1').onclick = openTripRange;
+        document.getElementById('tr-d2').onclick = openTripRange;
 
         const delBtn = document.getElementById('tr-del');
         if (delBtn && isEdit) {
@@ -2022,7 +2157,9 @@ function openTripOnlyModal(editTrip = null) {
               entry.overtimeHours = prevOv.overtimeHours;
               entry.overtimeRule = prevOv.overtimeRule || 'tk';
             }
-            if ((prevOv.note || '').trim()) entry.note = prevOv.note;
+            const cleanTripNote = (note || '').trim();
+            if (cleanTripNote) entry.note = cleanTripNote;
+            else if (!isEdit && (prevOv.note || '').trim()) entry.note = prevOv.note;
 
             if (!isScheduledWorkDay(ds)) {
               const dayPay = weekendPay === 'keep'
@@ -2314,12 +2451,15 @@ function openDayModal(dateStr, isPeriod = false) {
             <div class="stack" style="padding:11px;border-radius:16px;background:var(--surface-2);">
               <div class="field"><label>Город / цель поездки</label><input id="m-tcity" type="text" enterkeyhint="done" class="input" value="${escHtml(tripCity)}" placeholder="Например, Казань" style="background:var(--surface);" /></div>
               <div class="field"><label>Суточные</label><button id="m-tallow-btn" class="num-field" style="background:var(--surface);"><span>${tripAllowance}</span><span class="nf-unit">₽/день</span></button></div>
-              ${tripOffDays.length > 0 ? `
+              ${(isPeriod || d1Val !== d2Val || tripOffDays.length > 0) ? `
                 <div class="stack" style="gap:7px;padding-top:4px;border-top:1px solid var(--border);">
                   <div class="row-between">
-                    <span class="text-xs font-bold text-muted">${tripOffDays.length === 1 && d1Val === d2Val ? 'Оплата выходного в командировке' : `Выходные в периоде (${tripOffDays.length} дн.)`}</span>
+                    <span class="text-xs font-bold text-muted">${tripOffDays.length === 0 ? 'Выходные/праздники в поездке' : (tripOffDays.length === 1 && d1Val === d2Val ? 'Оплата выходного в командировке' : `Выходные в периоде (${tripOffDays.length} дн.)`)}</span>
                     <button class="help-btn" data-help="business_trip">?</button>
                   </div>
+                  ${tripOffDays.length > 0
+                    ? `<div class="text-xs text-muted">${tripOffDays.map(formatRuDate).join(', ')}</div>`
+                    : `<div class="text-xs text-muted">Применится к выходным/праздникам, если они попадут в выбранный ниже период.</div>`}
                   <div class="trip-opt-list">
                     ${TRIP_WEEKEND_MODES.map(m => `
                       <button type="button" class="btn trip-opt-btn ${tripWeekendPay === m.id ? 'active' : ''}" data-mtwp="${m.id}">
@@ -2334,7 +2474,7 @@ function openDayModal(dateStr, isPeriod = false) {
                       <button id="m-twhrs-btn" class="num-field" style="background:var(--surface);"><span>${tripWeekendHours}</span><span class="nf-unit">ч</span></button>
                     </div>
                     <div class="text-xs" style="padding:7px 9px;border-radius:11px;background:var(--surface);border:1px solid var(--border);">
-                      Доплата за выходной: <strong class="text-emerald">+${formatMoney(tWkPayNet)} на руки</strong>${tripWeekendPay === '1x_comp' ? ' • <strong class="text-primary">+ отгул в копилку</strong>' : ''}
+                      За 1 выходной: <strong class="text-emerald">+${formatMoney(tWkPayNet)} на руки</strong>${tripWeekendPay === '1x_comp' ? ' • <strong class="text-primary">+ отгул в копилку</strong>' : ''}
                     </div>
                   ` : ''}
                 </div>
@@ -2469,8 +2609,12 @@ function openDayModal(dateStr, isPeriod = false) {
       document.querySelectorAll('[data-otr]').forEach(b => { b.onclick = () => { syncInputs(); overtimeRule = b.dataset.otr; draw(); }; });
 
       const bD1 = document.getElementById('m-d1-btn'), bD2 = document.getElementById('m-d2-btn');
-      if (bD1) bD1.onclick = () => { syncInputs(); openDatePicker(d1Val, 'Начало периода', v => { d1Val = v; if (d2Val < v) d2Val = v; draw(); }); };
-      if (bD2) bD2.onclick = () => { syncInputs(); openDatePicker(d2Val, 'Конец периода', v => { d2Val = v; draw(); }); };
+      const openPeriodRange = () => {
+        syncInputs();
+        openDateRangePicker(d1Val, d2Val, 'Период', (s, e) => { d1Val = s; d2Val = e; draw(); });
+      };
+      if (bD1) bD1.onclick = openPeriodRange;
+      if (bD2) bD2.onclick = openPeriodRange;
 
       const clr = document.getElementById('m-clear');
       if (clr) clr.onclick = () => {
@@ -2757,15 +2901,20 @@ function openWeekdayOverrideModal(dow) {
 }
 
 function openConfirmResetModal() {
+  const proNote = isPro()
+    ? '<br/><span class="text-emerald font-bold">Активированный PRO-статус сохранится.</span>'
+    : '';
   showSubModal(
     `<div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Сбросить все данные?</h3><button class="btn btn-ghost btn-sm" id="rst-close">✕</button></div>`,
-    `<p class="text-sm text-muted" style="margin:0;line-height:1.5;">Будут удалены все смены, переработки, премии, командировки, отгулы и настройки. Это действие нельзя отменить.</p>`,
+    `<p class="text-sm text-muted" style="margin:0;line-height:1.5;">Будут удалены все смены, переработки, премии, командировки, отгулы и настройки. Это действие нельзя отменить.${proNote}</p>`,
     `<div class="grid-2"><button id="rst-cancel" class="btn btn-ghost btn-confirm">Отмена</button><button id="rst-ok" class="btn btn-danger btn-confirm">Сбросить</button></div>`,
     () => {
       document.getElementById('rst-close').onclick = closeSubModal;
       document.getElementById('rst-cancel').onclick = closeSubModal;
       document.getElementById('rst-ok').onclick = () => {
+        const preservedTier = isPro() ? structuredClone(state.tier) : structuredClone(DEFAULT_STATE.tier);
         state = structuredClone(DEFAULT_STATE);
+        state.tier = preservedTier;
         saveState();
         closeSubModal();
         render();
@@ -2778,15 +2927,21 @@ function openConfirmResetModal() {
 // =========================================================================
 // 15. ГЛАВНЫЙ РЕНДЕР И НАВИГАЦИЯ
 // =========================================================================
-function goPrevMonth() {
-  if (state.viewYear < MIN_YEAR || (state.viewYear === MIN_YEAR && state.viewMonth === 0)) return;
-  swipeAnim = 'cal-slide-right';
+function canGoPrevMonth() {
+  return !(state.viewYear < MIN_YEAR || (state.viewYear === MIN_YEAR && state.viewMonth === 0));
+}
+function canGoNextMonth() {
+  return !(state.viewYear > MAX_YEAR || (state.viewYear === MAX_YEAR && state.viewMonth === 11));
+}
+function goPrevMonth(source = 'swipe') {
+  if (!canGoPrevMonth()) return;
+  swipeAnim = source === 'arrow' ? 'cal-snap-right' : 'cal-slide-right';
   if (state.viewMonth === 0) { state.viewYear--; state.viewMonth = 11; } else state.viewMonth--;
   saveState(); render();
 }
-function goNextMonth() {
-  if (state.viewYear > MAX_YEAR || (state.viewYear === MAX_YEAR && state.viewMonth === 11)) return;
-  swipeAnim = 'cal-slide-left';
+function goNextMonth(source = 'swipe') {
+  if (!canGoNextMonth()) return;
+  swipeAnim = source === 'arrow' ? 'cal-snap-left' : 'cal-slide-left';
   if (state.viewMonth === 11) { state.viewYear++; state.viewMonth = 0; } else state.viewMonth++;
   saveState(); render();
 }
@@ -2826,40 +2981,103 @@ function bindEvents() {
   });
 
   const prev = document.getElementById('cal-prev'), next = document.getElementById('cal-next');
-  if (prev) prev.onclick = goPrevMonth;
-  if (next) next.onclick = goNextMonth;
+  if (prev) prev.onclick = () => goPrevMonth('arrow');
+  if (next) next.onclick = () => goNextMonth('arrow');
   let lastMonthBarSwipeAt = 0;
   const mPick = document.getElementById('month-title-pick');
   if (mPick) mPick.onclick = () => { if (Date.now() - lastMonthBarSwipeAt < 350) return; openMonthYearPicker(); };
-  const jToday = document.getElementById('jump-today');
-  if (jToday) jToday.onclick = () => { const today = getClampedToday(); state.viewYear = today.year; state.viewMonth = today.month; saveState(); render(); };
 
-  const monthBarSwipe = document.getElementById('month-bar-swipe');
-  if (monthBarSwipe) {
-    let msx = 0, msy = 0;
-    monthBarSwipe.addEventListener('touchstart', e => {
-      if (e.touches.length !== 1) return;
-      msx = e.touches[0].clientX; msy = e.touches[0].clientY;
-    }, { passive: true });
-    monthBarSwipe.addEventListener('touchend', e => {
-      if (!e.changedTouches || !e.changedTouches.length) return;
-      const dx = e.changedTouches[0].clientX - msx, dy = e.changedTouches[0].clientY - msy;
-      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-        lastMonthBarSwipeAt = Date.now();
-        if (dx < 0) goNextMonth(); else goPrevMonth();
-      }
-    }, { passive: true });
+  const jToday = document.getElementById('jump-today');
+  if (jToday) {
+    let jumped = false;
+    const doJumpToday = e => {
+      if (e) e.stopPropagation();
+      if (jumped) return;
+      jumped = true;
+      const today = getClampedToday();
+      state.viewYear = today.year;
+      state.viewMonth = today.month;
+      swipeAnim = '';
+      saveState();
+      render();
+    };
+    jToday.addEventListener('pointerup', e => {
+      if (e.pointerType === 'touch') { e.preventDefault(); doJumpToday(e); }
+    });
+    jToday.onclick = doJumpToday;
   }
+
+  const bindSmoothMonthSwipe = (el, targetEl, ignoreSelector = '') => {
+    if (!el || !targetEl) return;
+    let tracking = false, dragging = false, lockedVertical = false, transitioning = false;
+    let sx = 0, sy = 0, lastDx = 0, startTime = 0;
+
+    el.addEventListener('touchstart', e => {
+      if (transitioning || !e.touches || e.touches.length !== 1) { tracking = false; return; }
+      if (ignoreSelector && e.target.closest(ignoreSelector)) { tracking = false; return; }
+      tracking = true; dragging = false; lockedVertical = false;
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+      lastDx = 0; startTime = Date.now();
+    }, { passive: true });
+
+    el.addEventListener('touchmove', e => {
+      if (!tracking || lockedVertical || transitioning || !e.touches || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - sx;
+      const dy = e.touches[0].clientY - sy;
+      if (!dragging) {
+        if (Math.hypot(dx, dy) < 10) return;
+        if (Math.abs(dx) <= Math.abs(dy) * 1.2) { lockedVertical = true; tracking = false; return; }
+        dragging = true;
+        targetEl.style.transition = 'none';
+      }
+      if (e.cancelable) e.preventDefault();
+      lastDx = dx;
+      const allowed = dx < 0 ? canGoNextMonth() : canGoPrevMonth();
+      const damped = allowed
+        ? Math.max(-110, Math.min(110, dx * 0.42))
+        : Math.max(-24, Math.min(24, dx * 0.14));
+      targetEl.style.transform = `translateX(${damped}px)`;
+      targetEl.style.opacity = String(allowed ? Math.max(0.62, 1 - Math.abs(dx) / 360) : 1);
+    }, { passive: false });
+
+    const finish = (cancelled) => {
+      if (!tracking && !dragging) return;
+      tracking = false;
+      if (!dragging) return;
+      dragging = false;
+      const dt = Math.max(1, Date.now() - startTime);
+      const vel = Math.abs(lastDx) / dt;
+      const dirNext = lastDx < 0;
+      const allowed = dirNext ? canGoNextMonth() : canGoPrevMonth();
+      const shouldSwitch = !cancelled && allowed && (Math.abs(lastDx) > 46 || (Math.abs(lastDx) > 26 && vel > 0.35));
+
+      if (shouldSwitch) {
+        transitioning = true;
+        lastMonthBarSwipeAt = Date.now();
+        targetEl.style.transition = 'transform 0.14s ease-out, opacity 0.14s ease-out';
+        targetEl.style.transform = `translateX(${dirNext ? -46 : 46}px)`;
+        targetEl.style.opacity = '0';
+        setTimeout(() => {
+          transitioning = false;
+          if (dirNext) goNextMonth('swipe'); else goPrevMonth('swipe');
+        }, 140);
+      } else {
+        targetEl.style.transition = 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease';
+        targetEl.style.transform = 'translateX(0)';
+        targetEl.style.opacity = '1';
+        setTimeout(() => { targetEl.style.transition = ''; targetEl.style.transform = ''; targetEl.style.opacity = ''; }, 230);
+      }
+    };
+
+    el.addEventListener('touchend', () => finish(false), { passive: true });
+    el.addEventListener('touchcancel', () => finish(true), { passive: true });
+  };
 
   const swipeArea = document.getElementById('cal-swipe-area');
-  if (swipeArea) {
-    let sx = 0, sy = 0;
-    swipeArea.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-    swipeArea.addEventListener('touchend', e => {
-      const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
-      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4) { if (dx < 0) goNextMonth(); else goPrevMonth(); }
-    }, { passive: true });
-  }
+  const monthBarSwipe = document.getElementById('month-bar-swipe');
+  const monthBarCenter = monthBarSwipe ? monthBarSwipe.querySelector('.month-bar-center') : null;
+  if (monthBarSwipe) bindSmoothMonthSwipe(monthBarSwipe, swipeArea || monthBarCenter, '#jump-today, #cal-prev, #cal-next');
+  if (swipeArea) bindSmoothMonthSwipe(swipeArea, swipeArea);
 
   const btnApp = document.getElementById('btn-appearance');
   if (btnApp) btnApp.onclick = openAppearanceModal;

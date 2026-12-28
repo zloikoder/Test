@@ -160,11 +160,16 @@ body {
   border-radius: 18px; padding: 6px 8px; box-shadow: var(--shadow);
   touch-action: pan-y; user-select: none; -webkit-user-select: none;
 }
-.month-bar-center { display: flex; align-items: center; gap: 6px; }
+.month-bar-center { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.month-bar button { touch-action: manipulation; }
 .month-title-btn {
   border: none; background: transparent; color: var(--text); font-family: inherit;
-  font-size: 15px; font-weight: 800; letter-spacing: -0.01em; cursor: pointer;
-  padding: 4px 10px; border-radius: 10px; display: inline-flex; align-items: center; gap: 4px;
+  font-size: 14.5px; font-weight: 800; letter-spacing: -0.01em; cursor: pointer;
+  padding: 4px 7px; border-radius: 10px; display: inline-flex; align-items: center; gap: 3px;
+  white-space: nowrap;
+}
+.month-today-btn {
+  padding: 5px 8px; font-size: 10.5px; font-weight: 700; white-space: nowrap; flex-shrink: 0;
 }
 .month-title-btn:active { background: var(--surface-2); }
 .month-arrow {
@@ -176,11 +181,15 @@ body {
 .month-arrow:active:not(:disabled) { transform: scale(0.92); }
 
 /* Calendar Grid + Swipe */
-.cal-wrap { touch-action: pan-y; overflow: hidden; }
-.cal-slide-left { animation: slideLeft 0.2s ease; }
-.cal-slide-right { animation: slideRight 0.2s ease; }
-@keyframes slideLeft { from { opacity: 0.4; transform: translateX(18px); } to { opacity: 1; transform: translateX(0); } }
-@keyframes slideRight { from { opacity: 0.4; transform: translateX(-18px); } to { opacity: 1; transform: translateX(0); } }
+.cal-wrap { touch-action: pan-y; overflow: hidden; will-change: transform, opacity; }
+.cal-slide-left { animation: slideSwipeLeft 0.26s cubic-bezier(0.22, 1, 0.36, 1); }
+.cal-slide-right { animation: slideSwipeRight 0.26s cubic-bezier(0.22, 1, 0.36, 1); }
+.cal-snap-left { animation: snapArrowLeft 0.11s ease-out; }
+.cal-snap-right { animation: snapArrowRight 0.11s ease-out; }
+@keyframes slideSwipeLeft { from { opacity: 0.18; transform: translateX(42px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes slideSwipeRight { from { opacity: 0.18; transform: translateX(-42px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes snapArrowLeft { from { opacity: 0.65; transform: translateX(12px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes snapArrowRight { from { opacity: 0.65; transform: translateX(-12px); } to { opacity: 1; transform: translateX(0); } }
 
 .weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; margin-bottom: 5px; }
 .weekday { text-align: center; font-size: 11px; font-weight: 700; color: var(--text-soft); }
@@ -206,13 +215,25 @@ body {
 }
 .day-mid { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; text-align: center; min-width: 0; }
 .day-emo { font-size: 12px; line-height: 1; }
+.day-top-right { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.day-note-dot {
+  width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0;
+  opacity: 0.85;
+}
 .day-lbl {
   font-size: 8.5px; font-weight: 700; line-height: 1.08; letter-spacing: -0.03em;
   width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.day-lbl.is-long {
+  font-size: 6.8px; letter-spacing: -0.055em; text-overflow: clip;
+}
 .day-bot { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 12px; }
 .day-time { font-size: 8.5px; font-weight: 700; opacity: 0.92; line-height: 1.05; letter-spacing: -0.02em; white-space: nowrap; }
-.day-ot { font-size: 8px; font-weight: 800; padding: 0 4px; border-radius: 4px; line-height: 1.15; }
+.day-ot {
+  font-size: 7.5px; font-weight: 800; padding: 0 3px; border-radius: 4px; line-height: 1.18;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  letter-spacing: -0.02em;
+}
 
 /* Legend */
 .legend-card {
@@ -669,6 +690,36 @@ body {
   background: var(--surface);
   color: var(--text-muted);
   border: 1px solid var(--border);
+}
+.trip-note-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-top: 2px;
+  border-top: 1px solid var(--border);
+}
+.dp-range-summary {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+.dp-range-pill {
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  text-align: center;
+  font-weight: 700;
+}
+.dp-range-pill.active {
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 @keyframes slideUp { from { transform: translateY(100%); } to { transform: translateY(0); } }

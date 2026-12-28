@@ -546,10 +546,13 @@ function getTripsLog() {
       group = {
         startDate: ds, endDate: ds, city, days: [ds],
         allowance: dayAllow, dailyAllowance: dayAllow,
-        weekendDays: [], hasPaidWeekend: false, weekendBadge: ''
+        weekendDays: [], hasPaidWeekend: false, weekendBadge: '',
+        notes: [], note: ''
       };
       groups.push(group);
     }
+    const dayNote = (ov.note || '').trim();
+    if (dayNote && !group.notes.includes(dayNote)) group.notes.push(dayNote);
     if (!isScheduledWorkDay(ds)) {
       const pay = ov.tripWeekendPay || 'standard';
       const hours = Number(ov.tripWeekendHours) > 0 ? Number(ov.tripWeekendHours) : stdH;
@@ -559,6 +562,7 @@ function getTripsLog() {
   groups.forEach(g => {
     g.hasPaidWeekend = g.weekendDays.some(w => w.pay === '2x' || w.pay === '1x_comp');
     g.weekendBadge = formatTripWeekendBadge(g.weekendDays);
+    g.note = g.notes.join(' • ');
   });
   return groups;
 }
