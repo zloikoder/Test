@@ -2,21 +2,27 @@
 <html lang="ru" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Смена+ v7.6.4 — График, ЗП, переработки и отгулы</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Батрачька😇 v7.7.1 — График, ЗП, переработки и отгулы</title>
   <meta name="theme-color" content="#0f1117" id="meta-theme-color" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="styles.css?v=7.6.4" />
+  <meta name="apple-mobile-web-app-title" content="Батрачька😇" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="./manifest.json?v=7.7.1" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./styles.css?v=7.7.1" />
 </head>
 <body>
   <div class="app-shell">
     <!-- Top Bar -->
     <header class="topbar">
       <div class="brand" id="btn-brand-settings" role="button" tabindex="0" title="Открыть настройки">
-        <div class="brand-icon">С+</div>
+        <div class="brand-icon">😇</div>
         <div style="min-width:0;">
           <div class="brand-title">
-            Смена+
+            Батрачька😇
             <button id="btn-tier-pill" class="tier-pill free" title="Тариф">FREE</button>
           </div>
           <div id="header-sub" class="brand-sub">5/2 • РФ 2026–2027</div>
@@ -73,8 +79,14 @@
   <!-- Toast -->
   <div id="toast" class="toast"></div>
 
-  <script src="calendar-data.js?v=7.6.4"></script>
-  <script src="calc.js?v=7.6.4"></script>
-  <script src="app.js?v=7.6.4"></script>
+  <!-- PWA Update Banner -->
+  <div id="pwa-update-bar" class="pwa-update-bar hidden" role="status">
+    <span>Доступна новая версия</span>
+    <button id="pwa-update-btn" type="button" class="btn btn-primary btn-sm">Обновить</button>
+  </div>
+
+  <script src="./calendar-data.js?v=7.7.1"></script>
+  <script src="./calc.js?v=7.7.1"></script>
+  <script src="./app.js?v=7.7.1"></script>
 </body>
 </html>

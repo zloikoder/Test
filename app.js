@@ -1,4 +1,4 @@
-const APP_VERSION = '7.6.4';
+const APP_VERSION = '7.7.1';
 
 const HTML_ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 function escHtml(str) {
@@ -3039,6 +3039,20 @@ function renderSettingsTab() {
       </div>
     </div>
 
+    ${(!isTelegramMiniApp() && !isStandalonePwa()) ? `
+    <!-- Установка PWA -->
+    <div class="card stack">
+      <div class="card-title" style="margin-bottom:0;">Приложение на телефон</div>
+      ${deferredInstallPrompt ? `
+        <button id="btn-pwa-install" class="btn btn-soft btn-full">📲 Установить на экран телефона</button>
+      ` : (isIosDevice() ? `
+        <div class="text-xs text-muted" style="line-height:1.5;">Чтобы установить «Батрачьку😇» как приложение: нажми <strong>«Поделиться»</strong> внизу Safari → <strong>«На экран „Домой“»</strong>.</div>
+      ` : `
+        <div class="text-xs text-muted" style="line-height:1.5;">Чтобы установить «Батрачьку😇» на экран телефона, открой меню браузера и выбери <strong>«Установить приложение»</strong> или <strong>«Добавить на главный экран»</strong>.</div>
+      `)}
+    </div>
+    ` : ''}
+
     <!-- Календарь РФ и Бэкап -->
     <div class="card stack">
       <div class="card-title" style="margin-bottom:0;"><span class="title-left">Календарь РФ и бэкап <button class="help-btn" data-help="prod_calendar">?</button></span></div>
@@ -3050,7 +3064,7 @@ function renderSettingsTab() {
       <button id="btn-reset" class="btn btn-danger btn-full">Сбросить все данные</button>
     </div>
 
-    <div class="text-xs" style="text-align:center;padding:4px 0 8px;color:var(--text-soft);font-weight:600;letter-spacing:0.02em;user-select:none;">Смена+ • v${APP_VERSION}</div>
+    <div class="text-xs" style="text-align:center;padding:4px 0 8px;color:var(--text-soft);font-weight:600;letter-spacing:0.02em;user-select:none;">Батрачька😇 • v${APP_VERSION}</div>
   `;
 }
 
@@ -3470,6 +3484,23 @@ function bindEvents() {
     setProKeyInp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); activateFromSettings(); } };
   }
 
+  const btnPwaInst = document.getElementById('btn-pwa-install');
+  if (btnPwaInst) {
+    btnPwaInst.onclick = async () => {
+      if (!deferredInstallPrompt) return;
+      try {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+        if (choice && choice.outcome === 'accepted') showToast('Приложение устанавливается');
+        render();
+      } catch {
+        deferredInstallPrompt = null;
+        render();
+      }
+    };
+  }
+
   const btnExp = document.getElementById('btn-export');
   if (btnExp) btnExp.onclick = () => requirePro('Экспорт бэкапа JSON', () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
@@ -3532,7 +3563,95 @@ if (tierPillBtn) {
   tierPillBtn.onclick = e => { e.stopPropagation(); handleHeaderBrandTap(); };
 }
 
-document.title = `Смена+ v${APP_VERSION} — График, ЗП, переработки и отгулы`;
+// =========================================================================
+// 16. PWA: ОПРЕДЕЛЕНИЕ СРЕДЫ, УСТАНОВКА И SERVICE WORKER
+// =========================================================================
+let deferredInstallPrompt = null;
+let pwaSwRegistration = null;
+let pwaReloading = false;
+
+function isTelegramMiniApp() {
+  try {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    return !!(tg && (tg.initData || (tg.platform && tg.platform !== 'unknown')));
+  } catch {
+    return false;
+  }
+}
+
+function isStandalonePwa() {
+  try {
+    return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  } catch {
+    return false;
+  }
+}
+
+function isIosDevice() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+}
+
+window.addEventListener('beforeinstallprompt', e => {
+  if (isTelegramMiniApp()) return;
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  if (state.activeTab === 'settings') render();
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  if (state.activeTab === 'settings') render();
+  showToast('«Батрачька😇» установлена!');
+});
+
+function showPwaUpdateBanner(reg) {
+  pwaSwRegistration = reg;
+  const bar = document.getElementById('pwa-update-bar');
+  const btn = document.getElementById('pwa-update-btn');
+  if (!bar || !btn) return;
+  bar.classList.remove('hidden');
+  btn.onclick = () => {
+    bar.classList.add('hidden');
+    if (pwaSwRegistration && pwaSwRegistration.waiting) {
+      pwaSwRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+    } else {
+      window.location.reload();
+    }
+  };
+}
+
+function initServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') return;
+  try {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (pwaReloading) return;
+      pwaReloading = true;
+      window.location.reload();
+    });
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js', { scope: './' })
+        .then(reg => {
+          if (reg.waiting && navigator.serviceWorker.controller) {
+            showPwaUpdateBanner(reg);
+          }
+          reg.addEventListener('updatefound', () => {
+            const installing = reg.installing;
+            if (!installing) return;
+            installing.addEventListener('statechange', () => {
+              if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                showPwaUpdateBanner(reg);
+              }
+            });
+          });
+        })
+        .catch(() => {});
+    });
+  } catch {}
+}
+
+document.title = `Батрачька😇 v${APP_VERSION} — График, ЗП, переработки и отгулы`;
 initTelegramSwipeGuard();
+initServiceWorker();
 applyTheme();
 render();
