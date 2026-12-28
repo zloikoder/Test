@@ -1,0 +1,417 @@
+// =========================================================================
+// 4. УТИЛИТЫ ВРЕМЕНИ, ДАТ, ЦВЕТА И КАЛЕНДАРЯ РФ
+// =========================================================================
+const pad2 = n => String(n).padStart(2, '0');
+const toDateStr = (y, m, d) => `${y}-${pad2(m + 1)}-${pad2(d)}`;
+const parseDateStr = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const formatRuDate = s => { const [, m, d] = s.split('-').map(Number); return `${d} ${MONTH_GEN[m - 1]}`; };
+const formatRuDateFull = s => { const [y, m, d] = s.split('-').map(Number); return `${d} ${MONTH_GEN[m - 1]} ${y}`; };
+const formatMoney = n => Math.round(n || 0).toLocaleString('ru-RU') + ' ₽';
+const getDaysInMonth = (y, m) => new Date(y, m + 1, 0).getDate();
+
+function timeToMins(hhmm) { const [h, m] = (hhmm || '08:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); }
+function minsToShortStr(mins) { const m = Math.max(0, Math.round(mins)); const h = Math.floor(m / 60), r = m % 60; return r > 0 ? `${h}ч${r}м` : `${h}ч`; }
+function minsToSpacedStr(mins) { const m = Math.max(0, Math.round(mins)); const h = Math.floor(m / 60), r = m % 60; return r > 0 ? `${h}ч ${pad2(r)}м` : `${h}ч 00м`; }
+function minsToCleanStr(mins) { const m = Math.max(0, Math.round(mins)); const h = Math.floor(m / 60), r = m % 60; return r > 0 ? `${h}ч ${r}м` : `${h}ч`; }
+function hoursToCleanStr(h) { return minsToCleanStr(h * 60); }
+function getShiftSpanMins(startStr, endStr) { let diff = timeToMins(endStr) - timeToMins(startStr); if (diff <= 0) diff += 24 * 60; return diff; }
+
+function getDayTimeInfo(dateStr, rf) {
+  const s = state.settings;
+  const dow = parseDateStr(dateStr).getDay();
+  const custom = s.weekdayOverrides && s.weekdayOverrides[dow];
+  const start = custom ? custom.start : s.workStart;
+  let end = custom ? custom.end : s.workEnd;
+  const lunch = custom ? (Number(custom.lunch) || 0) : (Number(s.lunchMinutes) || 0);
+  let spanMins = getShiftSpanMins(start, end);
+  let netMins = Math.max(60, spanMins - lunch);
+  if (rf && rf.isShortened && s.scheduleType === '5/2') {
+    netMins = Math.max(60, netMins - 60);
+    const endM = (timeToMins(end) - 60 + 1440) % 1440;
+    end = `${pad2(Math.floor(endM / 60))}:${pad2(endM % 60)}`;
+  }
+  return { start, end, lunch, spanMins, netMins, netHours: netMins / 60, totalCompact: minsToShortStr(netMins), rangeCompact: `${start.slice(0,2)}–${end.slice(0,2)}` };
+}
+
+function hexToRgba(hex, alpha) {
+  const clean = (hex || '#4f46e5').replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean;
+  const num = parseInt(full, 16);
+  return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${alpha})`;
+}
+function hsvToHex(h, s, v) {
+  let r, g, b;
+  const i = Math.floor(h * 6), f = h * 6 - i, p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+  switch (i % 6) { case 0: r=v;g=t;b=p;break; case 1: r=q;g=v;b=p;break; case 2: r=p;g=v;b=t;break; case 3: r=p;g=q;b=v;break; case 4: r=t;g=p;b=v;break; case 5: r=v;g=p;b=q;break; }
+  const toH = x => pad2(Math.round(x * 255).toString(16));
+  return `#${toH(r)}${toH(g)}${toH(b)}`;
+}
+function hexToHsv(hex) {
+  const clean = (hex || '#4f46e5').replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean;
+  const num = parseInt(full, 16);
+  const r = ((num >> 16) & 255) / 255, g = ((num >> 8) & 255) / 255, b = (num & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let h = 0; const s = max === 0 ? 0 : d / max, v = max;
+  if (d !== 0) { switch (max) { case r: h=(g-b)/d+(g<b?6:0);break; case g: h=(b-r)/d+2;break; case b: h=(r-g)/d+4;break; } h /= 6; }
+  return { h, s, v };
+}
+
+function getRFDayInfo(dateStr) {
+  const dt = parseDateStr(dateStr);
+  const dow = dt.getDay();
+  const isWeekend = (dow === 0 || dow === 6);
+  const holidayLabel = RF_HOLIDAYS[dateStr] || null;
+  const isWorkingWeekend = RF_WORKING_WEEKENDS.has(dateStr);
+  const isShortened = RF_SHORTENED_DAYS.has(dateStr);
+
+  let isOfficialOff = false, label = 'Рабочий день';
+  if (isWorkingWeekend) { isOfficialOff = false; label = 'Рабочая суббота (−1 ч)'; }
+  else if (holidayLabel) { isOfficialOff = true; label = holidayLabel; }
+  else if (isWeekend) { isOfficialOff = true; label = dow === 6 ? 'Суббота (выходной)' : 'Воскресенье (выходной)'; }
+  else if (isShortened) { isOfficialOff = false; label = 'Предпраздничный день (−1 ч)'; }
+  return { isOfficialOff, isHoliday: !!holidayLabel, isShortened, isWorkingWeekend, label };
+}
+
+function isScheduledWorkDay(dateStr) {
+  const s = state.settings;
+  if (s.scheduleType === '5/2') return !getRFDayInfo(dateStr).isOfficialOff;
+  const map = { '2/2': [2, 2], '1/3': [1, 3], '3/3': [3, 3], 'custom': [Math.max(1, Number(s.customWorkDays) || 1), Math.max(1, Number(s.customOffDays) || 1)] };
+  const [w, o] = map[s.scheduleType] || [2, 2];
+  const total = w + o;
+  const diff = Math.round((parseDateStr(dateStr) - parseDateStr(s.cycleStartDate || '2026-12-01')) / 86400000);
+  return (((diff % total) + total) % total) < w;
+}
+
+function getAutoPayoutDate(year, month, dayOfMonth) {
+  const maxD = getDaysInMonth(year, month);
+  let dt = new Date(year, month, Math.min(dayOfMonth, maxD));
+  const originalStr = toDateStr(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  let shifted = false;
+  if (state.settings.autoShiftPayouts) {
+    let guard = 0;
+    while (getRFDayInfo(toDateStr(dt.getFullYear(), dt.getMonth(), dt.getDate())).isOfficialOff && guard < 15) {
+      dt.setDate(dt.getDate() - 1); shifted = true; guard++;
+    }
+  }
+  return { originalStr, actualStr: toDateStr(dt.getFullYear(), dt.getMonth(), dt.getDate()), shifted, manual: false, reason: '' };
+}
+
+function getResolvedPayoutDate(year, month, kind) {
+  const monthKey = `${year}-${pad2(month + 1)}`;
+  const manualOv = state.payoutDateOverrides[monthKey]?.[kind];
+  if (kind === 'advance') {
+    const auto = getAutoPayoutDate(year, month, Number(state.settings.advanceDay) || 26);
+    if (manualOv && manualOv.date) return { originalStr: auto.originalStr, actualStr: manualOv.date, shifted: false, manual: true, reason: manualOv.reason || 'Перенесено вручную' };
+    return auto;
+  } else {
+    const nextM = month === 11 ? 0 : month + 1;
+    const nextY = month === 11 ? year + 1 : year;
+    const auto = getAutoPayoutDate(nextY, nextM, Number(state.settings.salaryDay) || 11);
+    if (manualOv && manualOv.date) return { originalStr: auto.originalStr, actualStr: manualOv.date, shifted: false, manual: true, reason: manualOv.reason || 'Перенесено вручную' };
+    return auto;
+  }
+}
+
+// =========================================================================
+// 8. ОТГУЛЫ, ПЕРЕРАБОТКИ И ПОЛНЫЙ РАСЧЁТ МЕСЯЦА
+// =========================================================================
+function syncCompOffForWeekendWork(dateStr, isAdding, noteText = '') {
+  const idx = state.compOffs.findIndex(c => c.source === 'weekend_work' && c.earnedDate === dateStr);
+  if (isAdding) {
+    const reason = noteText.trim() || 'Выход в выходной (1× + отгул)';
+    if (idx === -1) state.compOffs.push({ id: 'co_ww_' + dateStr, earnedDate: dateStr, reason, source: 'weekend_work', usedDate: null });
+    else state.compOffs[idx].reason = reason;
+  } else if (idx !== -1 && !state.compOffs[idx].usedDate) {
+    state.compOffs.splice(idx, 1);
+  }
+}
+
+function assignCompOffToDate(dateStr, specificId = null, noteText = '', forceStandalone = false) {
+  const existing = state.compOffs.find(c => c.usedDate === dateStr);
+  if (existing) { if (noteText.trim()) existing.reason = noteText.trim(); return existing; }
+  if (!forceStandalone) {
+    const target = specificId
+      ? state.compOffs.find(c => c.id === specificId && !c.usedDate)
+      : state.compOffs.filter(c => !c.usedDate).sort((a, b) => a.earnedDate.localeCompare(b.earnedDate))[0];
+    if (target) { target.usedDate = dateStr; if (noteText.trim()) target.reason = noteText.trim(); return target; }
+  }
+  const standalone = { id: 'co_cal_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), earnedDate: dateStr, reason: noteText.trim() || 'Отгул (из календаря)', source: 'calendar', usedDate: dateStr };
+  state.compOffs.push(standalone);
+  return standalone;
+}
+
+function releaseCompOffFromDate(dateStr) {
+  state.compOffs = state.compOffs.filter(c => !(c.usedDate === dateStr && c.source === 'calendar'));
+  state.compOffs.forEach(c => { if (c.usedDate === dateStr) c.usedDate = null; });
+}
+
+function getCompStats() {
+  const all = [...state.compOffs].sort((a, b) => (a.usedDate || a.earnedDate).localeCompare(b.usedDate || b.earnedDate));
+  return { all, available: all.filter(c => !c.usedDate), used: all.filter(c => !!c.usedDate) };
+}
+
+function calcOvertimeForDay(hours, rule, hourlyRatePreTax, ndflRate) {
+  const h = Math.max(0, Number(hours) || 0);
+  if (h === 0 || rule === 'comp') return { h, h15: 0, h20: 0, h10: 0, preTax: 0, net: 0, formula: rule === 'comp' ? 'Учёт в отгул (0 ₽)' : '—' };
+  let h15 = 0, h20 = 0, h10 = 0;
+  if (rule === '1.5') h15 = h; else if (rule === '2.0') h20 = h; else if (rule === '1.0') h10 = h;
+  else { h15 = Math.min(h, 2); h20 = Math.max(0, h - 2); }
+  const preTax = (h15 * 1.5 + h20 * 2.0 + h10 * 1.0) * hourlyRatePreTax;
+  const parts = [];
+  if (h15 > 0) parts.push(`${h15}ч × 1.5`); if (h20 > 0) parts.push(`${h20}ч × 2.0`); if (h10 > 0) parts.push(`${h10}ч × 1.0`);
+  return { h, h15, h20, h10, preTax, net: preTax * (1 - ndflRate), formula: parts.join(' + ') };
+}
+
+function getExtraPayoutsForMonth(year, month, workedRatio = 1) {
+  const ndflRate = (Number(state.settings.ndflRate) || 13) / 100;
+  const results = [];
+  for (const p of state.extraPayouts) {
+    const dt = parseDateStr(p.date);
+    const py = dt.getFullYear(), pm = dt.getMonth(), pd = dt.getDate();
+    const monthsDiff = (year - py) * 12 + (month - pm);
+    let matches = false;
+    if (p.recurrence === 'once') matches = (py === year && pm === month);
+    else if (p.recurrence === 'monthly') matches = (monthsDiff >= 0);
+    else if (p.recurrence === 'quarterly') matches = (monthsDiff >= 0 && monthsDiff % 3 === 0);
+    else if (p.recurrence === 'annual') matches = (monthsDiff >= 0 && monthsDiff % 12 === 0);
+
+    if (matches) {
+      const resolvedDate = toDateStr(year, month, Math.min(pd, getDaysInMonth(year, month)));
+      const ratio = (p.category === 'bonus' && p.prorateByAbsence) ? workedRatio : 1;
+      const rawTotal = (Number(p.amount) || 0) * ratio;
+
+      let taxablePreTax = 0, taxFree = 0, ndfl = 0, preTax = 0, net = 0;
+      const taxMode = p.taxMode || (p.taxable ? 'full' : 'none');
+
+      if (taxMode === 'none') {
+        taxFree = rawTotal; preTax = rawTotal; net = rawTotal;
+      } else if (taxMode === 'partial') {
+        const nonTaxPart = Math.min(rawTotal, (Number(p.nonTaxablePart) || 0) * ratio);
+        const taxPartRaw = Math.max(0, rawTotal - nonTaxPart);
+        taxFree = nonTaxPart;
+        if (p.inputMode === 'net') {
+          taxablePreTax = taxPartRaw / (1 - ndflRate);
+          ndfl = taxablePreTax - taxPartRaw;
+        } else {
+          taxablePreTax = taxPartRaw;
+          ndfl = taxablePreTax * ndflRate;
+        }
+        preTax = taxFree + taxablePreTax;
+        net = taxFree + (taxablePreTax - ndfl);
+      } else {
+        if (p.inputMode === 'net') {
+          taxablePreTax = rawTotal / (1 - ndflRate);
+          ndfl = taxablePreTax - rawTotal;
+        } else {
+          taxablePreTax = rawTotal;
+          ndfl = taxablePreTax * ndflRate;
+        }
+        preTax = taxablePreTax;
+        net = taxablePreTax - ndfl;
+      }
+
+      results.push({ ...p, resolvedDate, ratio, taxablePreTax, taxFree, ndfl, preTax, net });
+    }
+  }
+  return results.sort((a, b) => a.resolvedDate.localeCompare(b.resolvedDate));
+}
+
+function calculateMonth(year, month) {
+  const s = state.settings;
+  const daysCount = getDaysInMonth(year, month);
+  const ndflRate = (Number(s.ndflRate) || 13) / 100;
+  const weeklyNorm = Number(s.weeklyNorm) || 40;
+  const dailyNorm = weeklyNorm / 5;
+
+  let rfWorkdays = 0, rfShortenedCount = 0, scheduledDaysCount = 0;
+  const shiftBreakdownMap = {};
+  let scheduledTotalHours = 0;
+
+  for (let d = 1; d <= daysCount; d++) {
+    const ds = toDateStr(year, month, d);
+    const rf = getRFDayInfo(ds);
+    if (!rf.isOfficialOff) { rfWorkdays++; if (rf.isShortened) rfShortenedCount++; }
+    if (isScheduledWorkDay(ds)) {
+      scheduledDaysCount++;
+      const tInfo = getDayTimeInfo(ds, rf);
+      scheduledTotalHours += tInfo.netHours;
+      shiftBreakdownMap[tInfo.netMins] = (shiftBreakdownMap[tInfo.netMins] || 0) + 1;
+    }
+  }
+  const rfNormHours = Math.max(0, rfWorkdays * dailyNorm - rfShortenedCount);
+
+  const rawRate = Number(s.baseRate) || 0;
+  const preTaxBase = s.inputMode === 'net' ? (rawRate / (1 - ndflRate)) : rawRate;
+  const stdShiftHours = Math.max(1, (getShiftSpanMins(s.workStart, s.workEnd) - (Number(s.lunchMinutes) || 0)) / 60);
+
+  let dailyRatePreTax = 0, hourlyRatePreTax = 0;
+  if (s.payType === 'salary') {
+    dailyRatePreTax = rfWorkdays > 0 ? preTaxBase / rfWorkdays : 0;
+    hourlyRatePreTax = rfNormHours > 0 ? preTaxBase / rfNormHours : 0;
+  } else if (s.payType === 'hourly') {
+    hourlyRatePreTax = preTaxBase;
+    dailyRatePreTax = preTaxBase * stdShiftHours;
+  } else {
+    dailyRatePreTax = preTaxBase;
+    hourlyRatePreTax = stdShiftHours > 0 ? preTaxBase / stdShiftHours : 0;
+  }
+
+  const dailyRateNet = dailyRatePreTax * (1 - ndflRate);
+  const hourlyRateNet = hourlyRatePreTax * (1 - ndflRate);
+
+  let workedDays = 0, workedHours = 0, workedFirstHalf = 0;
+  let absenceWorkDays = 0; // БС + отпуск + больничный (для пересчёта премии)
+  let basePayPreTax = s.payType === 'salary' ? preTaxBase : 0;
+  let unpaidDays = 0, unpaidDedPreTax = 0;
+  let vacationCalDays = 0, vacationMissedWorkDays = 0, vacationDedPreTax = 0;
+  let sickCalDays = 0, sickMissedWorkDays = 0, sickDedPreTax = 0;
+  let customShiftAdjPreTax = 0, customShiftCount = 0;
+  let compUsed = 0;
+  let tripDays = 0, tripAllowanceFree = 0, tripAllowanceTaxable = 0;
+  let overtimeHours = 0, overtimePreTax = 0, overtimeH15 = 0, overtimeH20 = 0, overtimeH10 = 0;
+  const overtimeList = [];
+  let weekendWorkPreTax = 0;
+
+  for (let d = 1; d <= daysCount; d++) {
+    const ds = toDateStr(year, month, d);
+    const rf = getRFDayInfo(ds);
+    const scheduled = isScheduledWorkDay(ds);
+    const ov = state.overrides[ds] || {};
+    const status = ov.status || (scheduled ? 'work' : 'off');
+    const tInfo = getDayTimeInfo(ds, rf);
+
+    if (status === 'work') {
+      workedDays++; workedHours += tInfo.netHours;
+      if (d <= 15) workedFirstHalf++;
+      if (s.payType === 'hourly') basePayPreTax += tInfo.netHours * hourlyRatePreTax;
+      if (s.payType === 'shift') basePayPreTax += dailyRatePreTax;
+    } else if (status === 'custom_shift') {
+      customShiftCount++;
+      const csStart = ov.customStart || '08:00', csEnd = ov.customEnd || '12:00', csLunch = Number(ov.customLunch) || 0;
+      const csNetHours = Math.max(0.25, (getShiftSpanMins(csStart, csEnd) - csLunch) / 60);
+      workedDays++; workedHours += csNetHours;
+      if (d <= 15) workedFirstHalf += (scheduled && tInfo.netHours > 0) ? Math.min(1, csNetHours / tInfo.netHours) : 1;
+      if (s.payType === 'salary') {
+        if (ov.customPayMode !== 'full') {
+          const planH = scheduled ? tInfo.netHours : 0;
+          customShiftAdjPreTax += (csNetHours - planH) * hourlyRatePreTax;
+        }
+      } else if (s.payType === 'hourly') {
+        basePayPreTax += csNetHours * hourlyRatePreTax;
+      } else {
+        const frac = tInfo.netHours > 0 ? (csNetHours / tInfo.netHours) : 1;
+        basePayPreTax += dailyRatePreTax * (ov.customPayMode === 'full' ? 1 : frac);
+      }
+    } else if (status === 'comp') {
+      compUsed++;
+      if (d <= 15 && scheduled) workedFirstHalf++;
+      if (s.payType === 'shift' && scheduled) basePayPreTax += dailyRatePreTax;
+    } else if (status === 'unpaid') {
+      unpaidDays++;
+      if (scheduled) { absenceWorkDays++; if (s.payType === 'salary') unpaidDedPreTax += dailyRatePreTax; }
+    } else if (status === 'vacation') {
+      vacationCalDays++;
+      if (scheduled) { absenceWorkDays++; vacationMissedWorkDays++; if (s.payType === 'salary') vacationDedPreTax += dailyRatePreTax; }
+    } else if (status === 'sick') {
+      sickCalDays++;
+      if (scheduled) { absenceWorkDays++; sickMissedWorkDays++; if (s.payType === 'salary') sickDedPreTax += dailyRatePreTax; }
+    } else if (status === 'trip') {
+      tripDays++;
+      const allow = Number(ov.tripAllowance ?? s.tripDailyAllowance) || 0;
+      tripAllowanceFree += Math.min(allow, 700);
+      tripAllowanceTaxable += Math.max(0, allow - 700);
+      if (scheduled) {
+        workedDays++; workedHours += tInfo.netHours;
+        if (d <= 15) workedFirstHalf++;
+        if (s.payType === 'hourly') basePayPreTax += tInfo.netHours * hourlyRatePreTax;
+        if (s.payType === 'shift') basePayPreTax += dailyRatePreTax;
+      } else if (ov.tripWeekendPay === '2x') {
+        weekendWorkPreTax += stdShiftHours * hourlyRatePreTax * 2;
+      }
+    } else if (status === 'weekend_work') {
+      const hrs = Number(ov.weekendHours) || stdShiftHours;
+      const mult = ov.weekendPayMode === '1x_comp' ? 1 : 2;
+      weekendWorkPreTax += hrs * hourlyRatePreTax * mult;
+      workedHours += hrs;
+    }
+
+    const ot = Number(ov.overtimeHours) || 0;
+    if (ot > 0) {
+      const rule = ov.overtimeRule || 'tk';
+      const otCalc = calcOvertimeForDay(ot, rule, hourlyRatePreTax, ndflRate);
+      overtimeHours += ot; overtimeH15 += otCalc.h15; overtimeH20 += otCalc.h20; overtimeH10 += otCalc.h10;
+      overtimePreTax += otCalc.preTax; workedHours += ot;
+      overtimeList.push({ date: ds, hours: ot, rule, ...otCalc });
+    }
+  }
+
+  const denomDays = s.payType === 'salary' ? (rfWorkdays || 1) : (scheduledDaysCount || 1);
+  const workedRatio = Math.max(0, Math.min(1, (denomDays - absenceWorkDays) / denomDays));
+
+  const vacationPayPreTax = vacationCalDays > 0 ? vacationCalDays * (preTaxBase / 29.3) : 0;
+  const sickPayPreTax = sickCalDays > 0 ? sickCalDays * ((preTaxBase * 12) / 365 * 0.8) : 0;
+
+  const extras = getExtraPayoutsForMonth(year, month, workedRatio);
+  const extrasTaxablePreTax = extras.reduce((acc, e) => acc + e.taxablePreTax, 0);
+  const extrasTaxFree = extras.reduce((acc, e) => acc + e.taxFree, 0);
+
+  const baseAfterDedPreTax = Math.max(0, basePayPreTax + customShiftAdjPreTax - unpaidDedPreTax - vacationDedPreTax - sickDedPreTax);
+  const taxablePreTax = Math.max(0, baseAfterDedPreTax + vacationPayPreTax + sickPayPreTax + tripAllowanceTaxable + overtimePreTax + weekendWorkPreTax + extrasTaxablePreTax);
+  const ndflAmount = Math.round(taxablePreTax * ndflRate);
+  const totalPreTax = Math.round(taxablePreTax + tripAllowanceFree + extrasTaxFree);
+  const totalNet = Math.round(taxablePreTax - ndflAmount + tripAllowanceFree + extrasTaxFree);
+
+  const advanceDate = getResolvedPayoutDate(year, month, 'advance');
+  const salaryDate = getResolvedPayoutDate(year, month, 'salary');
+
+  const baseNet = Math.round(baseAfterDedPreTax * (1 - ndflRate));
+  let advanceNet = 0;
+  if (s.advanceMode === 'days') {
+    advanceNet = Math.round((baseAfterDedPreTax / denomDays) * workedFirstHalf * (1 - ndflRate));
+  } else if (s.advanceMode === 'percent') {
+    const pct = Math.max(1, Math.min(99, Number(s.advancePercent) || 50)) / 100;
+    advanceNet = Math.round(baseNet * pct);
+  } else {
+    advanceNet = Math.min(baseNet, Math.round(Number(s.advanceFixedAmount) || 0));
+  }
+
+  const untaxedTotal = Math.round(tripAllowanceFree + extrasTaxFree);
+  const salaryNet = Math.max(0, (totalNet - untaxedTotal) - advanceNet);
+  const advancePreTax = Math.round(advanceNet / (1 - ndflRate));
+  const salaryPreTax = Math.max(0, Math.round(taxablePreTax) - advancePreTax);
+
+  return {
+    year, month, rfWorkdays, rfShortenedCount, dailyNorm, rfNormHours,
+    scheduledTotalHours, shiftBreakdownMap, workedRatio,
+    dailyRatePreTax, dailyRateNet, hourlyRatePreTax, hourlyRateNet,
+    workedDays, workedHours, workedFirstHalf, unpaidDays, unpaidDedPreTax,
+    vacationCalDays, vacationMissedWorkDays, vacationDedPreTax, vacationPayPreTax,
+    sickCalDays, sickMissedWorkDays, sickDedPreTax, sickPayPreTax,
+    customShiftAdjPreTax, customShiftCount,
+    compUsed, tripDays, tripAllowanceFree, tripAllowanceTaxable,
+    overtimeHours, overtimePreTax, overtimeNet: overtimePreTax * (1 - ndflRate),
+    overtimeH15, overtimeH20, overtimeH10, overtimeList,
+    weekendWorkPreTax, extras, extrasTaxablePreTax, extrasTaxFree, untaxedTotal,
+    basePayPreTax, baseAfterDedPreTax, taxablePreTax, ndflAmount, totalPreTax, totalNet,
+    advanceDate, salaryDate, advanceNet, salaryNet, advancePreTax, salaryPreTax
+  };
+}
+
+function getTripsLog() {
+  const days = Object.keys(state.overrides).filter(ds => state.overrides[ds]?.status === 'trip').sort();
+  const groups = [];
+  for (const ds of days) {
+    const ov = state.overrides[ds];
+    const last = groups[groups.length - 1];
+    const city = ov.tripCity || 'Командировка';
+    const isNext = last && Math.round((parseDateStr(ds) - parseDateStr(last.endDate)) / 86400000) === 1;
+    if (last && isNext && last.city === city) {
+      last.endDate = ds; last.days.push(ds);
+      last.allowance += Number(ov.tripAllowance ?? state.settings.tripDailyAllowance) || 0;
+    } else {
+      groups.push({ startDate: ds, endDate: ds, city, days: [ds], allowance: Number(ov.tripAllowance ?? state.settings.tripDailyAllowance) || 0 });
+    }
+  }
+  return groups;
+}
