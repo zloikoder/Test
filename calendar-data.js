@@ -39,7 +39,7 @@ const MONTH_GEN = ['января','февраля','марта','апреля','
 const MONTH_PREP = ['январе','феврале','марте','апреле','мае','июне','июле','августе','сентябре','октябре','ноябре','декабре'];
 const WEEKDAYS_MON = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 const JS_DOW_FROM_MON_IDX = [1, 2, 3, 4, 5, 6, 0];
-const MIN_YEAR = 2026, MAX_YEAR = 2028;
+const MIN_YEAR = 2026, MAX_YEAR = 2027;
 
 const SECRET_PRO_KEY = 'ADMIN';
 
@@ -81,7 +81,7 @@ const DAY_TYPE_META = [
   { key: 'sick', label: 'Больничный' },
   { key: 'comp', label: 'Отгул' },
   { key: 'unpaid', label: 'За свой счёт' },
-  { key: 'weekend_work', label: 'Выход в вых.' }
+  { key: 'weekend_work', label: 'Выход в выходной' }
 ];
 
 const OVERTIME_RULES = [

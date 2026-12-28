@@ -1,25 +1,35 @@
+const APP_VERSION = '7.5.3';
+
+const HTML_ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function escHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, ch => HTML_ESC_MAP[ch]);
+}
+
 // =========================================================================
-// 2. СОСТОЯНИЕ И ХРАНИЛИЩЕ (smena_plus_v6)
+// 2. СОСТОЯНИЕ И ХРАНИЛИЩЕ (smena_plus_data)
 // =========================================================================
-const STORAGE_KEY = 'smena_plus_v6';
+// Постоянный ключ хранилища: не менять при выходе новых версий, чтобы не потерять данные пользователей
+const STORAGE_KEY = 'smena_plus_data';
 
 const DEFAULT_SHIFT_TEMPLATES = [
   { id: 'tpl_half_am', name: 'Полдня (до обеда)', start: '08:00', end: '12:00', lunch: 0, color: '#7c3aed', emoji: '🌅', payMode: 'prorate' },
   { id: 'tpl_half_pm', name: 'Полдня (после обеда)', start: '12:45', end: '17:00', lunch: 0, color: '#0284c7', emoji: '🌆', payMode: 'prorate' }
 ];
 
+const INITIAL_TODAY = getClampedToday();
+
 const DEFAULT_STATE = {
   theme: 'dark',
   activeTab: 'calendar',
-  viewYear: 2026,
-  viewMonth: 11, // Декабрь 2026
+  viewYear: INITIAL_TODAY.year,
+  viewMonth: INITIAL_TODAY.month,
   moneyDisplayMode: 'net',
   tier: { mode: 'pro', source: 'Тест PRO' },
   settings: {
     scheduleType: '5/2',
     customWorkDays: 2,
     customOffDays: 2,
-    cycleStartDate: '2026-12-01',
+    cycleStartDate: toDateStr(INITIAL_TODAY.year, INITIAL_TODAY.month, 1),
     workStart: '08:00',
     workEnd: '17:00',
     lunchMinutes: 45,
@@ -59,37 +69,59 @@ const DEFAULT_STATE = {
   actualReceived: {}
 };
 
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function normalizeState(p) {
+  if (!isPlainObject(p)) return structuredClone(DEFAULT_STATE);
+  const pTier = isPlainObject(p.tier) ? p.tier : {};
+  const pSettings = isPlainObject(p.settings) ? p.settings : {};
+  const pCellView = isPlainObject(p.cellView) ? p.cellView : {};
+  const pColors = isPlainObject(p.colors) ? p.colors : {};
+  const pEmojis = isPlainObject(p.emojis) ? p.emojis : {};
+  const merged = {
+    ...structuredClone(DEFAULT_STATE),
+    ...p,
+    tier: { ...DEFAULT_STATE.tier, ...pTier },
+    settings: {
+      ...DEFAULT_STATE.settings,
+      ...pSettings,
+      weekdayOverrides: isPlainObject(pSettings.weekdayOverrides)
+        ? pSettings.weekdayOverrides
+        : structuredClone(DEFAULT_STATE.settings.weekdayOverrides)
+    },
+    shiftTemplates: Array.isArray(p.shiftTemplates) ? p.shiftTemplates : structuredClone(DEFAULT_SHIFT_TEMPLATES),
+    cellView: { ...DEFAULT_STATE.cellView, ...pCellView },
+    colors: { ...BRIGHT_COLORS, ...pColors },
+    emojis: { ...DEFAULT_EMOJIS, ...pEmojis },
+    overrides: isPlainObject(p.overrides) ? p.overrides : {},
+    compOffs: Array.isArray(p.compOffs) ? p.compOffs : [],
+    extraPayouts: Array.isArray(p.extraPayouts) ? p.extraPayouts : [],
+    payoutDateOverrides: isPlainObject(p.payoutDateOverrides) ? p.payoutDateOverrides : {},
+    actualReceived: isPlainObject(p.actualReceived) ? p.actualReceived : {}
+  };
+  let vy = Number(merged.viewYear);
+  let vm = Number(merged.viewMonth);
+  if (!Number.isFinite(vy)) vy = INITIAL_TODAY.year;
+  if (!Number.isFinite(vm)) vm = INITIAL_TODAY.month;
+  if (vy < MIN_YEAR) { vy = MIN_YEAR; vm = 0; }
+  else if (vy > MAX_YEAR) { vy = MAX_YEAR; vm = 11; }
+  else vm = Math.max(0, Math.min(11, Math.trunc(vm)));
+  merged.viewYear = vy;
+  merged.viewMonth = vm;
+  return merged;
+}
+
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return structuredClone(DEFAULT_STATE);
-    const p = JSON.parse(raw);
-    return {
-      ...structuredClone(DEFAULT_STATE),
-      ...p,
-      tier: { ...DEFAULT_STATE.tier, ...(p.tier || {}) },
-      settings: {
-        ...DEFAULT_STATE.settings,
-        ...(p.settings || {}),
-        weekdayOverrides: p.settings?.weekdayOverrides ?? structuredClone(DEFAULT_STATE.settings.weekdayOverrides)
-      },
-      shiftTemplates: Array.isArray(p.shiftTemplates) ? p.shiftTemplates : structuredClone(DEFAULT_SHIFT_TEMPLATES),
-      cellView: { ...DEFAULT_STATE.cellView, ...(p.cellView || {}) },
-      colors: { ...BRIGHT_COLORS, ...(p.colors || {}) },
-      emojis: { ...DEFAULT_EMOJIS, ...(p.emojis || {}) },
-      overrides: p.overrides || {},
-      compOffs: p.compOffs || [],
-      extraPayouts: p.extraPayouts || [],
-      payoutDateOverrides: p.payoutDateOverrides || {},
-      actualReceived: p.actualReceived || {}
-    };
+    return normalizeState(JSON.parse(raw));
   } catch {
     return structuredClone(DEFAULT_STATE);
   }
 }
-
-const _wwMeta = DAY_TYPE_META.find(x => x.key === 'weekend_work');
-if (_wwMeta) _wwMeta.label = 'Выход в выходной';
 
 let state = loadState();
 let swipeAnim = '';
@@ -461,7 +493,7 @@ function openNumPad({ title, unit = '', value = '', allowDecimal = false, min = 
 
   const head = `
     <div class="row-between">
-      <h3 style="margin:0;font-size:16px;font-weight:800;">${title || 'Ввод числа'}</h3>
+      <h3 style="margin:0;font-size:16px;font-weight:800;">${escHtml(title || 'Ввод числа')}</h3>
       <button class="btn btn-ghost btn-sm" id="np-x">✕</button>
     </div>
   `;
@@ -559,7 +591,7 @@ function openTimePicker(currentHHMM, title, onSelect) {
 
   const head = `
     <div class="row-between">
-      <h3 style="margin:0;font-size:16px;font-weight:800;">🕒 ${title || 'Выбор времени'}</h3>
+      <h3 style="margin:0;font-size:16px;font-weight:800;">🕒 ${escHtml(title || 'Выбор времени')}</h3>
       <span id="tw-live" class="font-extrabold text-primary" style="font-size:20px;">${pad2(hh)}:${pad2(mm)}</span>
     </div>
   `;
@@ -655,7 +687,7 @@ function openDatePicker(currentISO, title, onSelect) {
 
     const head = `
       <div class="row-between">
-        <h3 style="margin:0;font-size:16px;font-weight:800;">📅 ${title || 'Выбор даты'}</h3>
+        <h3 style="margin:0;font-size:16px;font-weight:800;">📅 ${escHtml(title || 'Выбор даты')}</h3>
         <button class="btn btn-ghost btn-sm" id="dp-close">✕</button>
       </div>
     `;
@@ -692,7 +724,9 @@ function openDatePicker(currentISO, title, onSelect) {
 }
 
 function openMonthYearPicker() {
-  let y = state.viewYear;
+  const years = [];
+  for (let yr = MIN_YEAR; yr <= MAX_YEAR; yr++) years.push(yr);
+  let y = Math.max(MIN_YEAR, Math.min(MAX_YEAR, state.viewYear));
   const draw = () => {
     const head = `
       <div class="row-between">
@@ -700,9 +734,10 @@ function openMonthYearPicker() {
         <button class="btn btn-ghost btn-sm" id="myp-close">✕</button>
       </div>
     `;
+    const segClass = years.length === 3 ? 'segmented segmented-3' : 'segmented';
     const body = `
-      <div class="segmented segmented-3" style="margin-bottom:12px;">
-        ${[2026, 2027, 2028].map(yr => `<button class="seg-btn ${y === yr ? 'active' : ''}" data-my-y="${yr}">${yr}</button>`).join('')}
+      <div class="${segClass}" style="margin-bottom:12px;">
+        ${years.map(yr => `<button class="seg-btn ${y === yr ? 'active' : ''}" data-my-y="${yr}">${yr}</button>`).join('')}
       </div>
       <div class="grid-3">
         ${MONTH_NAMES.map((mn, idx) => {
@@ -748,7 +783,7 @@ function openHelp(topicKey) {
     body = `<p><strong>Пересчитать ЗП по часам:</strong> разница между фактически отработанными часами и плановой сменой умножается на часовую ставку месяца (например, выход на 4ч вместо 8ч 15м вычтет 4ч 15м из оклада).</p><p><strong>Без вычета:</strong> в календаре и часах отразится реальное время, но оклад останется полным.</p>`;
   } else if (topicKey === 'partial_tax') {
     title = 'Частичный НДФЛ для компенсаций';
-    body = `<p>Если часть компенсации (например, питание, связь или суточные сверх лимита) не облагается налогом, а остаток облагается НДФЛ — укажи <strong>Необлагаемую часть</strong>. Налог ${state.settings.ndflRate}% автоматически посчитается только с остатка.</p>`;
+    body = `<p>Если часть компенсации (например, питание, связь или суточные сверх лимита) не облагается налогом, а остаток облагается НДФЛ — укажи <strong>Необлагаемую часть</strong>. Налог ${getNdflPercent()}% автоматически посчитается только с остатка.</p>`;
   } else if (topicKey === 'bonus_prorate') {
     title = 'Влияние отгулов и БС на премии';
     body = `<p>• <strong>Отгул</strong> за работу в выходной норму не уменьшает и <strong>не влияет</strong> на премию.<br/>• <strong>За свой счёт (БС), отпуск и больничный</strong> уменьшают долю отработанных дней месяца. Если тумблер включён, премия автоматически пересчитается пропорционально отработанным дням.</p>`;
@@ -760,13 +795,13 @@ function openHelp(topicKey) {
     body = `<p>По ТК РФ отгул можно использовать в течение <strong>1 года</strong>, и оклад при этом <strong>не уменьшается</strong>. Все отгулы и их заметки синхронизированы между Календарём и Учётом.</p>`;
   } else if (topicKey === 'business_trip') {
     title = 'Командировки и суточные';
-    body = `<p>За рабочие дни сохраняется заработок, плюс суточные за каждый календарный день поездки. В РФ суточные до <strong>700 ₽/день</strong> не облагаются НДФЛ, сумма свыше 700 ₽ облагается НДФЛ ${state.settings.ndflRate}%.</p><p><strong>Выходные и праздники в поездке:</strong> можно выбрать «Отдых (только суточные)», «Работа/дорога (2× оплата)» или «Работа/дорога (1× + отгул)» с вводом фактических часов и автодобавлением отгула в копилку. Каждый выходной день можно настроить отдельно прямо в Календаре.</p>`;
+    body = `<p>За рабочие дни сохраняется заработок, плюс суточные за каждый календарный день поездки. В РФ суточные до <strong>700 ₽/день</strong> не облагаются НДФЛ, сумма свыше 700 ₽ облагается НДФЛ ${getNdflPercent()}%.</p><p><strong>Выходные и праздники в поездке:</strong> можно выбрать «Отдых (только суточные)», «Работа/дорога (2× оплата)» или «Работа/дорога (1× + отгул)» с вводом фактических часов и автодобавлением отгула в копилку. Каждый выходной день можно настроить отдельно прямо в Календаре.</p>`;
   } else if (topicKey === 'reconciliation') {
     title = 'Сверка «План / Факт»';
     body = `<p>Введи отдельно суммы, пришедшие на карту в Аванс и в Зарплату — приложение сразу покажет расхождение с расчётом.</p>`;
   } else if (topicKey === 'payout_scheme') {
     title = 'Схема выплат аванса';
-    body = `<p>• <strong>По дням (1–15 / 16–31)</strong> — строго по отработанным дням первой половины месяца.<br/>• <strong>Процент (%)</strong> — любой свой процент от 1 до 99% (например, 40% или 50%).<br/>• <strong>Фикс. сумма (₽)</strong> — фиксированный аванс, а всё остальное приходит в ЗП.</p>`;
+    body = `<p>• <strong>По дням (1–15 / 16–31)</strong> — строго по отработанным дням первой половины месяца.<br/>• <strong>Процент (%)</strong> — любой свой процент от 1 до 99% (например, 40% или 50%).<br/>• <strong>Фиксированная сумма (₽)</strong> — фиксированный аванс, а всё остальное приходит в ЗП.</p>`;
   } else if (topicKey === 'prod_calendar') {
     title = 'Производственный календарь РФ';
     body = `<p>Вшиты официальные календари РФ на <strong>2026 год</strong> (Пост. № 1466) и <strong>2027 год</strong> (Пост. № 1187), включая рабочую субботу 20 февраля 2027, переносы 31 декабря и все сокращённые предпраздничные дни (−1ч).</p>`;
@@ -787,7 +822,7 @@ function requirePro(featureName, onAllowed) {
   if (isPro()) { onAllowed(); return; }
   showSubModal(
     `<div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Функция PRO <span class="pro-badge">PRO</span></h3><button class="btn btn-ghost btn-sm" id="sm-x">✕</button></div>`,
-    `<p class="text-sm text-muted" style="margin:0 0 12px;"><strong>«${featureName}»</strong> доступна в PRO-версии. Введите ключ доступа или включите тест-режим.</p>
+    `<p class="text-sm text-muted" style="margin:0 0 12px;"><strong>«${escHtml(featureName)}»</strong> доступна в PRO-версии. Введите ключ доступа или включите тест-режим.</p>
      <div class="stack">
        <input id="pro-key-inp" type="text" enterkeyhint="done" class="input" placeholder="Введите ключ доступа" autocomplete="off" />
        <button id="pro-key-ok" class="btn btn-primary btn-full">Активировать</button>
@@ -811,9 +846,10 @@ function requirePro(featureName, onAllowed) {
 // =========================================================================
 function renderMonthBar(animClass = '') {
   const { viewYear: y, viewMonth: m } = state;
-  const canPrev = !(y === MIN_YEAR && m === 0);
-  const canNext = !(y === MAX_YEAR && m === 11);
-  const isDefault = (y === 2026 && m === 11);
+  const canPrev = !(y < MIN_YEAR || (y === MIN_YEAR && m === 0));
+  const canNext = !(y > MAX_YEAR || (y === MAX_YEAR && m === 11));
+  const today = getClampedToday();
+  const isDefault = (y === today.year && m === today.month);
   return `
     <div id="month-bar-swipe" class="month-bar">
       <button id="cal-prev" class="month-arrow" ${!canPrev ? 'disabled' : ''}>‹</button>
@@ -884,8 +920,8 @@ function buildDayCellHtml(ds, isNextMonth, payoutMap, forceStatus = null) {
       </div>
       ${payPill}
       <div class="day-mid">
-        ${cv.showEmojis && emoji ? `<span class="day-emo">${emoji}</span>` : ''}
-        ${cv.showTitle && lbl ? `<span class="day-lbl" style="color:${accent};">${lbl}</span>` : ''}
+        ${cv.showEmojis && emoji ? `<span class="day-emo">${escHtml(emoji)}</span>` : ''}
+        ${cv.showTitle && lbl ? `<span class="day-lbl" style="color:${accent};">${escHtml(lbl)}</span>` : ''}
       </div>
       <div class="day-bot">
         ${timeHtml}
@@ -937,8 +973,10 @@ function renderCalendarTab() {
 
   if (cv.showNextMonth) {
     const nextM = m === 11 ? 0 : m + 1, nextY = m === 11 ? y + 1 : y;
-    const count = Math.max(1, Math.round(getDaysInMonth(nextY, nextM) * (cv.nextMonthPct || 25) / 100));
-    for (let d = 1; d <= count; d++) cells += buildDayCellHtml(toDateStr(nextY, nextM, d), true, null);
+    if (nextY <= MAX_YEAR) {
+      const count = Math.max(1, Math.round(getDaysInMonth(nextY, nextM) * (cv.nextMonthPct || 25) / 100));
+      for (let d = 1; d <= count; d++) cells += buildDayCellHtml(toDateStr(nextY, nextM, d), true, null);
+    }
   }
 
   const animClass = swipeAnim; swipeAnim = '';
@@ -953,13 +991,13 @@ function renderCalendarTab() {
     </div>
     <div class="legend-card">
       <div class="legend-items">
-        <span class="legend-item"><span class="legend-dot" style="background:${c.work}"></span>${em.work} ${cv.workTitle || 'Работа'}</span>
-        <span class="legend-item"><span class="legend-dot" style="background:${c.custom_shift}"></span>${em.custom_shift} Полдня</span>
-        <span class="legend-item"><span class="legend-dot" style="background:${c.holiday}"></span>${em.holiday} Праздник</span>
-        <span class="legend-item"><span class="legend-dot" style="background:${c.trip}"></span>${em.trip} Командировка</span>
-        <span class="legend-item"><span class="legend-dot" style="background:${c.comp}"></span>${em.comp} Отгул</span>
-        <span class="legend-item"><span class="legend-dot" style="background:${c.unpaid}"></span>${em.unpaid} За свой счёт</span>
-        <span class="legend-item"><span class="legend-dot" style="background:${c.payout}"></span>${em.payout} Выплата</span>
+        <span class="legend-item"><span class="legend-dot" style="background:${c.work}"></span>${escHtml(em.work)} ${escHtml(cv.workTitle || 'Работа')}</span>
+        <span class="legend-item"><span class="legend-dot" style="background:${c.custom_shift}"></span>${escHtml(em.custom_shift)} Полдня</span>
+        <span class="legend-item"><span class="legend-dot" style="background:${c.holiday}"></span>${escHtml(em.holiday)} Праздник</span>
+        <span class="legend-item"><span class="legend-dot" style="background:${c.trip}"></span>${escHtml(em.trip)} Командировка</span>
+        <span class="legend-item"><span class="legend-dot" style="background:${c.comp}"></span>${escHtml(em.comp)} Отгул</span>
+        <span class="legend-item"><span class="legend-dot" style="background:${c.unpaid}"></span>${escHtml(em.unpaid)} За свой счёт</span>
+        <span class="legend-item"><span class="legend-dot" style="background:${c.payout}"></span>${escHtml(em.payout)} Выплата</span>
       </div>
       <button id="btn-appearance" class="btn btn-soft btn-full btn-pill">🎨 Оформление</button>
     </div>
@@ -986,7 +1024,7 @@ function openAppearanceModal() {
       <button data-edit-type="${item.key}" class="list-item" style="border:none;width:100%;cursor:pointer;font-family:inherit;padding:9px 12px;">
         <div style="display:flex;align-items:center;gap:10px;">
           <span style="width:22px;height:22px;border-radius:50%;background:${state.colors[item.key]};display:inline-block;flex-shrink:0;"></span>
-          <span style="font-size:16px;">${state.emojis[item.key] || ''}</span>
+          <span style="font-size:16px;">${escHtml(state.emojis[item.key] || '')}</span>
           <span class="font-bold text-sm" style="color:var(--text);">${item.label}</span>
         </div>
         <span style="color:var(--text-soft);font-size:18px;font-weight:700;">›</span>
@@ -1004,7 +1042,7 @@ function openAppearanceModal() {
              <button class="seg-btn ${state.theme === 'dark' ? 'active' : ''}" data-ap-theme="dark">🌙 Тёмная</button>
            </div>
          </div>
-         <div class="field"><label>Название основной смены</label><input id="cv-title" type="text" enterkeyhint="done" class="input" value="${cv.workTitle}" placeholder="Работа, Офис" /></div>
+         <div class="field"><label>Название основной смены</label><input id="cv-title" type="text" enterkeyhint="done" class="input" value="${escHtml(cv.workTitle)}" placeholder="Работа, Офис" /></div>
          <div>
            <div class="text-xs font-bold text-muted" style="margin-bottom:6px;">Время в ячейке</div>
            <div class="segmented segmented-3">
@@ -1086,14 +1124,14 @@ function openDayTypeStyleSubModal(typeKey, onParentRefresh) {
   showSubModal(
     `<div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">${meta.label}</h3><button class="btn btn-ghost btn-sm" id="st-close">✕</button></div>`,
     `<div style="display:flex;justify-content:center;margin-bottom:10px;">
-       <div id="st-pill" style="display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:14px;font-size:14px;font-weight:800;"><span id="st-pill-emo">${curEmoji}</span><span>${meta.label}</span></div>
+       <div id="st-pill" style="display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:14px;font-size:14px;font-weight:800;"><span id="st-pill-emo">${escHtml(curEmoji)}</span><span>${escHtml(meta.label)}</span></div>
      </div>
      <div class="swatch-row" style="justify-content:space-between;margin-bottom:10px;">${SWATCH_PALETTE.map(sw => `<button class="swatch" data-stsw="${sw}" style="background:${sw};"></button>`).join('')}</div>
      <div class="cp-canvas-wrap" style="margin-bottom:8px;"><canvas id="cp-sv" class="cp-sv-canvas" width="320" height="145"></canvas><div id="cp-sv-thumb" class="cp-thumb"></div></div>
      <div style="position:relative;margin-bottom:12px;"><canvas id="cp-hue" class="cp-hue-canvas" width="320" height="24"></canvas><div id="cp-hue-thumb" class="cp-thumb" style="top:50%;"></div></div>
      <div class="text-xs font-bold text-muted" style="margin-bottom:5px;">Выбери смайлик или введи свой</div>
      <div class="emoji-grid" style="margin-bottom:8px;">${CURATED_EMOJIS.map(e => `<button class="emoji-chip ${curEmoji === e ? 'active' : ''}" data-stemo="${e}">${e}</button>`).join('')}</div>
-     <input id="st-custom-emo" type="text" enterkeyhint="done" class="input" value="${curEmoji}" placeholder="Свой смайлик..." style="padding:8px 12px;" />`,
+     <input id="st-custom-emo" type="text" enterkeyhint="done" class="input" value="${escHtml(curEmoji)}" placeholder="Свой смайлик..." style="padding:8px 12px;" />`,
     `<button id="st-done" class="btn btn-primary btn-full">Готово</button>`,
     () => {
       const svCanvas = document.getElementById('cp-sv'), svCtx = svCanvas.getContext('2d');
@@ -1150,7 +1188,7 @@ function renderMoneyTab() {
   const monthKey = `${y}-${pad2(m + 1)}`;
   const rec = state.actualReceived[monthKey] || { advance: '', salary: '' };
   const isNet = mode === 'net';
-  const ndflMult = isNet ? (1 - (Number(state.settings.ndflRate) || 13) / 100) : 1;
+  const ndflMult = isNet ? (1 - getNdflRate()) : 1;
 
   const advFact = rec.advance !== '' && rec.advance !== undefined ? Number(rec.advance) : null;
   const salFact = rec.salary !== '' && rec.salary !== undefined ? Number(rec.salary) : null;
@@ -1190,7 +1228,7 @@ function renderMoneyTab() {
             <button class="help-btn" data-help="hours_norm">?</button>
           </div>
           <span class="font-extrabold" style="font-size:17px;">${hoursToCleanStr(calc.workedHours)} / ${calc.rfNormHours}ч</span>
-          <span class="text-xs text-muted">НДФЛ ${state.settings.ndflRate}%</span>
+          <span class="text-xs text-muted">НДФЛ ${getNdflPercent()}%</span>
         </div>
       </div>
 
@@ -1227,7 +1265,7 @@ function renderMoneyTab() {
       <div class="list-item">
         <div>
           <div class="font-bold">1. Аванс • ${formatRuDate(calc.advanceDate.actualStr)}</div>
-          <div class="text-xs text-muted">${calc.advanceDate.manual ? `Вручную (${calc.advanceDate.reason})` : (calc.advanceDate.shifted ? `Перенос с ${formatRuDate(calc.advanceDate.originalStr)}` : (state.settings.advanceMode === 'days' ? 'За 1–15 число' : (state.settings.advanceMode === 'percent' ? `${state.settings.advancePercent}% оклада` : 'Фиксированная сумма')))}</div>
+          <div class="text-xs text-muted">${calc.advanceDate.manual ? `Вручную (${escHtml(calc.advanceDate.reason)})` : (calc.advanceDate.shifted ? `Перенос с ${formatRuDate(calc.advanceDate.originalStr)}` : (state.settings.advanceMode === 'days' ? 'За 1–15 число' : (state.settings.advanceMode === 'percent' ? `${state.settings.advancePercent}% оклада` : 'Фиксированная сумма')))}</div>
         </div>
         <div style="text-align:right;">
           <div class="font-extrabold text-primary">${formatMoney(isNet ? calc.advanceNet : calc.advancePreTax)}</div>
@@ -1237,7 +1275,7 @@ function renderMoneyTab() {
       <div class="list-item">
         <div>
           <div class="font-bold">2. Зарплата • ${formatRuDate(calc.salaryDate.actualStr)}</div>
-          <div class="text-xs text-muted">${calc.salaryDate.manual ? `Вручную (${calc.salaryDate.reason})` : (calc.salaryDate.shifted ? `Перенос с ${formatRuDate(calc.salaryDate.originalStr)}` : 'Остаток + доплаты')}</div>
+          <div class="text-xs text-muted">${calc.salaryDate.manual ? `Вручную (${escHtml(calc.salaryDate.reason)})` : (calc.salaryDate.shifted ? `Перенос с ${formatRuDate(calc.salaryDate.originalStr)}` : 'Остаток + доплаты')}</div>
         </div>
         <div style="text-align:right;">
           <div class="font-extrabold text-emerald">${formatMoney(isNet ? calc.salaryNet : calc.salaryPreTax)}</div>
@@ -1283,7 +1321,7 @@ function renderMoneyTab() {
             <div class="list-item" style="padding:9px 10px;">
               <button type="button" data-edit-overtime="${o.date}" style="flex:1;min-width:0;border:none;background:transparent;padding:0;cursor:pointer;font-family:inherit;text-align:left;">
                 <div class="text-sm font-bold" style="color:var(--text);">${formatRuDate(o.date)} • +${o.hours} ч</div>
-                <div class="text-xs text-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${o.formula}${ovNote ? ` • ${ovNote}` : ''}</div>
+                <div class="text-xs text-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${o.formula}${ovNote ? ` • ${escHtml(ovNote)}` : ''}</div>
               </button>
               <div style="display:flex;align-items:center;gap:7px;flex-shrink:0;">
                 <span class="font-bold ${o.rule === 'comp' ? 'text-muted text-xs' : 'text-primary'}">${payText}</span>
@@ -1307,12 +1345,12 @@ function renderMoneyTab() {
         return `
           <div class="list-item">
             <div>
-              <div class="font-bold text-sm">${ex.label}${ex.comment ? ` — ${ex.comment}` : ''}</div>
+              <div class="font-bold text-sm">${escHtml(ex.label)}${ex.comment ? ` — ${escHtml(ex.comment)}` : ''}</div>
               <div class="text-xs text-muted">${formatRuDate(ex.resolvedDate)} • ${taxLbl}${prLbl}</div>
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
               <span class="font-bold text-emerald">+${formatMoney(isNet ? ex.net : ex.preTax)}</span>
-              <button data-del-extra="${ex.id}" class="btn btn-danger btn-sm">✕</button>
+              <button data-del-extra="${escHtml(ex.id)}" class="btn btn-danger btn-sm">✕</button>
             </div>
           </div>
         `;
@@ -1381,7 +1419,7 @@ function openOvertimeModal(editDateStr = null) {
   const draw = () => {
     const dt = parseDateStr(dateVal);
     const mCalc = calculateMonth(dt.getFullYear(), dt.getMonth());
-    const ndflRate = (Number(state.settings.ndflRate) || 13) / 100;
+    const ndflRate = getNdflRate();
     const otCalc = calcOvertimeForDay(hours, rule, mCalc.hourlyRatePreTax, ndflRate);
     const rf = getRFDayInfo(dateVal);
     const existingTargetOt = (dateVal !== editDateStr) ? (Number(state.overrides[dateVal]?.overtimeHours) || 0) : 0;
@@ -1427,7 +1465,7 @@ function openOvertimeModal(editDateStr = null) {
 
         <div class="field">
           <label>Заметка к дню (необязательно)</label>
-          <input id="otm-note" type="text" enterkeyhint="done" class="input" value="${note}" placeholder="Например, срочный релиз" />
+          <input id="otm-note" type="text" enterkeyhint="done" class="input" value="${escHtml(note)}" placeholder="Например, срочный релиз" />
         </div>
 
         <!-- Дата внизу формы -->
@@ -1526,7 +1564,7 @@ function openExtraPayoutModal() {
   let dateVal = toDateStr(state.viewYear, state.viewMonth, 15);
 
   const draw = () => {
-    const ndflRate = (Number(state.settings.ndflRate) || 13) / 100;
+    const ndflRate = getNdflRate();
     const taxablePart = Math.max(0, amountVal - nonTaxablePart);
     const partialNdfl = inputMode === 'net' ? (taxablePart / (1 - ndflRate) - taxablePart) : (taxablePart * ndflRate);
     const partialNet = inputMode === 'net' ? amountVal : (nonTaxablePart + taxablePart - partialNdfl);
@@ -1562,7 +1600,7 @@ function openExtraPayoutModal() {
 
         <div>
           <div class="row-between" style="margin-bottom:6px;">
-            <span class="text-xs font-bold text-muted">Налогообложение (НДФЛ ${state.settings.ndflRate}%)</span>
+            <span class="text-xs font-bold text-muted">Налогообложение (НДФЛ ${getNdflPercent()}%)</span>
             <button class="help-btn" data-help="partial_tax">?</button>
           </div>
           <div class="segmented segmented-3">
@@ -1589,7 +1627,7 @@ function openExtraPayoutModal() {
           </div>
         ` : ''}
 
-        <div class="field"><label>Комментарий</label><input id="ep-com" type="text" enterkeyhint="done" class="input" value="${comment}" placeholder="Например, за 4 квартал" /></div>
+        <div class="field"><label>Комментарий</label><input id="ep-com" type="text" enterkeyhint="done" class="input" value="${escHtml(comment)}" placeholder="Например, за 4 квартал" /></div>
 
         <!-- Дата внизу формы -->
         <div class="field"><label>Дата выплаты</label><button id="ep-date-btn" class="picker-btn"><span>${formatRuDateFull(dateVal)}</span><span>📅</span></button></div>
@@ -1645,7 +1683,7 @@ function openPayoutDateOverrideModal(kind) {
     showModal(
       `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">${kind === 'advance' ? 'Дата аванса' : 'Дата зарплаты'}</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`,
       `<div class="stack">
-         <div class="field"><label>Причина (необязательно)</label><input id="po-reason" type="text" enterkeyhint="done" class="input" value="${reason}" placeholder="Перенос бухгалтерией" /></div>
+         <div class="field"><label>Причина (необязательно)</label><input id="po-reason" type="text" enterkeyhint="done" class="input" value="${escHtml(reason)}" placeholder="Перенос бухгалтерией" /></div>
          <div class="field"><label>Новая дата выплаты</label><button id="po-date-btn" class="picker-btn"><span>${formatRuDateFull(dateVal)}</span><span>📅</span></button></div>
        </div>`,
       `<div class="grid-2"><button id="po-reset" class="btn btn-danger">Сбросить</button><button id="po-save" class="btn btn-primary">Сохранить</button></div>`,
@@ -1710,15 +1748,15 @@ function renderTrackingTab() {
               <div class="list-item" style="flex-direction:column;align-items:stretch;gap:8px;">
                 <div class="row-between">
                   <div>
-                    <div class="text-sm font-bold">${formatRuDate(item.earnedDate)} — ${item.reason}</div>
+                    <div class="text-sm font-bold">${formatRuDate(item.earnedDate)} — ${escHtml(item.reason)}</div>
                     <div class="text-xs text-muted">${isUsed ? `Использован: ${formatRuDateFull(item.usedDate)}` : `Использовать до: ${expDate}`}</div>
                   </div>
                   <span style="font-size:10px;font-weight:800;padding:3px 8px;border-radius:999px;background:${isUsed ? 'var(--border)' : 'var(--emerald-soft)'};color:${isUsed ? 'var(--text-muted)' : 'var(--emerald)'};">${isUsed ? 'Использован' : 'Доступен'}</span>
                 </div>
                 <div style="display:flex;gap:6px;">
-                  ${isUsed ? `<button data-return-comp="${item.id}" class="btn btn-ghost btn-sm" style="flex:1;">↩ Вернуть в копилку</button>` : `<button data-place-comp="${item.id}" class="btn btn-emerald btn-sm" style="flex:1;">📅 Поставить в календарь</button>`}
-                  <button data-edit-comp="${item.id}" class="btn btn-soft btn-sm">✎</button>
-                  <button data-del-comp="${item.id}" class="btn btn-danger btn-sm">✕</button>
+                  ${isUsed ? `<button data-return-comp="${escHtml(item.id)}" class="btn btn-ghost btn-sm" style="flex:1;">↩ Вернуть в копилку</button>` : `<button data-place-comp="${escHtml(item.id)}" class="btn btn-emerald btn-sm" style="flex:1;">📅 Поставить в календарь</button>`}
+                  <button data-edit-comp="${escHtml(item.id)}" class="btn btn-soft btn-sm">✎</button>
+                  <button data-del-comp="${escHtml(item.id)}" class="btn btn-danger btn-sm">✕</button>
                 </div>
               </div>
             `;
@@ -1739,7 +1777,7 @@ function renderTrackingTab() {
       ${trips.length ? trips.map((t, idx) => `
         <button type="button" data-edit-trip="${idx}" class="list-item trip-card-btn" style="flex-direction:column;align-items:stretch;gap:5px;">
           <div class="row-between">
-            <span class="font-bold" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${state.emojis.trip} ${t.city}</span>
+            <span class="font-bold" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(state.emojis.trip)} ${escHtml(t.city)}</span>
             <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
               <span class="text-xs font-bold text-primary">${t.days.length} дн.</span>
               <span style="color:var(--text-soft);font-size:15px;font-weight:700;">›</span>
@@ -1767,7 +1805,7 @@ function renderTrackingTab() {
         <div class="list-item" style="flex-direction:column;gap:2px;"><span class="text-xs text-muted">Больничный</span><span class="font-extrabold text-rose">${sickCount} дн.</span></div>
         <div class="list-item" style="flex-direction:column;gap:2px;"><span class="text-xs text-muted">За свой счёт</span><span class="font-extrabold text-amber">${unpaidCount} дн.</span></div>
       </div>
-      ${absList.map(a => `<div class="row-between text-xs" style="padding:5px 2px;border-top:1px solid var(--border);"><span><strong>${formatRuDate(a.date)}</strong> • ${a.status === 'vacation' ? 'Отпуск' : (a.status === 'sick' ? 'Больничный' : 'За свой счёт')}${a.note ? ` (${a.note})` : ''}</span><span class="font-bold text-amber">−${formatMoney(a.costNet)}</span></div>`).join('')}
+      ${absList.map(a => `<div class="row-between text-xs" style="padding:5px 2px;border-top:1px solid var(--border);"><span><strong>${formatRuDate(a.date)}</strong> • ${a.status === 'vacation' ? 'Отпуск' : (a.status === 'sick' ? 'Больничный' : 'За свой счёт')}${a.note ? ` (${escHtml(a.note)})` : ''}</span><span class="font-bold text-amber">−${formatMoney(a.costNet)}</span></div>`).join('')}
     </div>
   `;
 }
@@ -1811,7 +1849,7 @@ function openTripOnlyModal(editTrip = null) {
   const isEdit = !!editTrip;
   const stdH = getStdShiftHours();
   let city = isEdit ? editTrip.city : '';
-  let allowance = isEdit ? (Number(editTrip.dailyAllowance ?? state.settings.tripDailyAllowance) || 0) : (state.settings.tripDailyAllowance || 700);
+  let allowance = isEdit ? Math.max(0, parseNumberOrDefault(editTrip.dailyAllowance, getDefaultTripAllowance())) : getDefaultTripAllowance();
   let d1Val = isEdit ? editTrip.startDate : toDateStr(state.viewYear, state.viewMonth, 10);
   let d2Val = isEdit ? editTrip.endDate : toDateStr(state.viewYear, state.viewMonth, 12);
 
@@ -1832,7 +1870,7 @@ function openTripOnlyModal(editTrip = null) {
     const offDays = getTripRangeOffDays(d1Val, d2Val);
     const refDt = d1 <= d2 ? d1 : d2;
     const mCalc = calculateMonth(refDt.getFullYear(), refDt.getMonth());
-    const ndflRate = (Number(state.settings.ndflRate) || 13) / 100;
+    const ndflRate = getNdflRate();
     const wkMult = weekendPay === '1x_comp' ? 1 : (weekendPay === '2x' ? 2 : 0);
     const oneDayPayPre = wkMult > 0 ? (Number(weekendHours) || stdH) * mCalc.hourlyRatePreTax * wkMult : 0;
     const oneDayPayNet = oneDayPayPre * (1 - ndflRate);
@@ -1848,11 +1886,11 @@ function openTripOnlyModal(editTrip = null) {
     showModal(
       `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">✈️ ${isEdit ? 'Редактировать командировку' : 'Новая командировка'}</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`,
       `<div class="stack">
-         <div class="field"><label>Город / цель поездки</label><input id="tr-city" type="text" enterkeyhint="done" class="input" value="${city}" placeholder="Например, Санкт-Петербург" /></div>
+         <div class="field"><label>Город / цель поездки</label><input id="tr-city" type="text" enterkeyhint="done" class="input" value="${escHtml(city)}" placeholder="Например, Санкт-Петербург" /></div>
          <div class="field"><label>Суточные в день</label><button id="tr-allow-btn" class="num-field"><span>${allowance.toLocaleString('ru-RU')}</span><span class="nf-unit">₽/день</span></button></div>
          <div class="text-xs text-muted" style="padding:8px 10px;border-radius:12px;background:var(--surface-2);">
            Итого суточные за ${days} дн.: <strong class="text-emerald">${formatMoney(totalAllow)}</strong>
-           ${taxableAbove700 > 0 ? `<br/>Сверх 700 ₽/день (${formatMoney(taxableAbove700)}) облагается НДФЛ ${state.settings.ndflRate}%.` : '<br/>До 700 ₽/день НДФЛ не облагается.'}
+           ${taxableAbove700 > 0 ? `<br/>Сверх 700 ₽/день (${formatMoney(taxableAbove700)}) облагается НДФЛ ${getNdflPercent()}%.` : '<br/>До 700 ₽/день НДФЛ не облагается.'}
          </div>
          ${offDays.length > 0 ? `
            <div class="stack" style="padding:11px;border-radius:16px;background:var(--surface-2);gap:8px;">
@@ -2002,10 +2040,10 @@ function openShiftTemplateModal(editTpl = null) {
 
   const draw = () => {
     const netMins = Math.max(15, getShiftSpanMins(start, end) - lunch);
-    const head = `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">${emoji} ${editTpl ? 'Редактировать шаблон' : 'Новый шаблон смены'}</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`;
+    const head = `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">${escHtml(emoji)} ${editTpl ? 'Редактировать шаблон' : 'Новый шаблон смены'}</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`;
     const body = `
       <div class="stack">
-        <div class="field"><label>Название шаблона</label><input id="tpl-name" type="text" enterkeyhint="done" class="input" value="${name}" placeholder="Например, Полдня (утро)" /></div>
+        <div class="field"><label>Название шаблона</label><input id="tpl-name" type="text" enterkeyhint="done" class="input" value="${escHtml(name)}" placeholder="Например, Полдня (утро)" /></div>
         <div>
           <div class="text-xs font-bold text-muted" style="margin-bottom:5px;">Смайлик</div>
           <div class="tpl-emo-row">
@@ -2086,13 +2124,13 @@ function openDayModal(dateStr, isPeriod = false) {
   const ov = state.overrides[dateStr] || {};
   const dt = parseDateStr(dateStr);
   const mCalc = calculateMonth(dt.getFullYear(), dt.getMonth());
-  const ndflRate = (Number(state.settings.ndflRate) || 13) / 100;
+  const ndflRate = getNdflRate();
   const planInfo = getDayTimeInfo(dateStr, rf);
 
   let selStatus = isPeriod ? 'vacation' : (ov.status || 'default');
   let d1Val = dateStr, d2Val = dateStr;
   const stdH = getStdShiftHours();
-  let tripCity = ov.tripCity || '', tripAllowance = ov.tripAllowance ?? state.settings.tripDailyAllowance;
+  let tripCity = ov.tripCity || '', tripAllowance = Math.max(0, parseNumberOrDefault(ov.tripAllowance, getDefaultTripAllowance()));
   let tripWeekendPay = ov.tripWeekendPay || 'standard';
   let tripWeekendHours = Number(ov.tripWeekendHours) > 0 ? Number(ov.tripWeekendHours) : stdH;
   let weekendHours = ov.weekendHours || stdH;
@@ -2149,7 +2187,7 @@ function openDayModal(dateStr, isPeriod = false) {
             const style = active
               ? `background:${b.col};color:#fff;border:1.5px solid ${b.col};`
               : `background:${hexToRgba(b.col, 0.14)};color:${b.col};border:1.5px solid ${hexToRgba(b.col, 0.36)};`;
-            return `<button data-ms="${b.v}" class="btn btn-sm day-type-btn" style="${style}">${b.emo} ${b.l}</button>`;
+            return `<button data-ms="${b.v}" class="btn btn-sm day-type-btn" style="${style}">${escHtml(b.emo)} ${b.l}</button>`;
           }).join('')}
         </div>
 
@@ -2163,12 +2201,12 @@ function openDayModal(dateStr, isPeriod = false) {
                   const isSelected = !editingTplId && csName === t.name && csStart === t.start && csEnd === t.end && csLunch === (Number(t.lunch) || 0) && csPayMode === (t.payMode || 'prorate');
                   return `
                     <div class="tpl-item ${isEditing ? 'is-editing' : (isSelected ? 'is-selected' : '')}">
-                      <button type="button" class="tpl-main" data-tpl="${t.id}">
-                        <div class="tpl-title"><span>${t.emoji}</span><span>${t.name}</span></div>
+                      <button type="button" class="tpl-main" data-tpl="${escHtml(t.id)}">
+                        <div class="tpl-title"><span>${escHtml(t.emoji)}</span><span>${escHtml(t.name)}</span></div>
                         <div class="tpl-meta">${getTemplateMetaText(t)}</div>
                       </button>
                       <div class="tpl-actions">
-                        <button type="button" class="btn btn-soft btn-sm" data-edit-tpl-inline="${t.id}" title="Редактировать шаблон">✎</button>
+                        <button type="button" class="btn btn-soft btn-sm" data-edit-tpl-inline="${escHtml(t.id)}" title="Редактировать шаблон">✎</button>
                       </div>
                     </div>
                   `;
@@ -2184,7 +2222,7 @@ function openDayModal(dateStr, isPeriod = false) {
                 ${SHIFT_TPL_EMOJIS.map(e => `<button type="button" class="emoji-chip ${csEmoji === e ? 'active' : ''}" data-cs-emo="${e}">${e}</button>`).join('')}
               </div>
             ` : ''}
-            <div class="field"><label>Название в календаре</label><input id="cs-name" type="text" enterkeyhint="done" class="input" value="${csName}" style="background:var(--surface);" /></div>
+            <div class="field"><label>Название в календаре</label><input id="cs-name" type="text" enterkeyhint="done" class="input" value="${escHtml(csName)}" style="background:var(--surface);" /></div>
             <div class="grid-3">
               <div class="field"><label>С</label><button id="cs-st" class="picker-btn" style="background:var(--surface);"><span>${csStart}</span><span>🕒</span></button></div>
               <div class="field"><label>До</label><button id="cs-en" class="picker-btn" style="background:var(--surface);"><span>${csEnd}</span><span>🕒</span></button></div>
@@ -2219,9 +2257,9 @@ function openDayModal(dateStr, isPeriod = false) {
                 <button class="seg-btn ${compMode === 'bank' ? 'active' : ''}" data-cmode="bank">Из копилки (${availBank.length})</button>
                 <button class="seg-btn ${compMode === 'manual' ? 'active' : ''}" data-cmode="manual">Новый отгул</button>
               </div>
-              ${compMode === 'bank' ? `<div class="stack" style="gap:5px;">${availBank.map(co => `<button data-coid="${co.id}" class="btn btn-sm ${selectedCompId === co.id ? 'btn-primary' : 'btn-ghost'}" style="justify-content:flex-start;background:${selectedCompId === co.id ? 'var(--primary)' : 'var(--surface)'};">${formatRuDate(co.earnedDate)} — ${co.reason}</button>`).join('')}</div>` : ''}
+              ${compMode === 'bank' ? `<div class="stack" style="gap:5px;">${availBank.map(co => `<button data-coid="${escHtml(co.id)}" class="btn btn-sm ${selectedCompId === co.id ? 'btn-primary' : 'btn-ghost'}" style="justify-content:flex-start;background:${selectedCompId === co.id ? 'var(--primary)' : 'var(--surface)'};">${formatRuDate(co.earnedDate)} — ${escHtml(co.reason)}</button>`).join('')}</div>` : ''}
             ` : ''}
-            <div class="field"><label>Заметка / причина отгула</label><input id="m-note" type="text" enterkeyhint="done" class="input" value="${note}" placeholder="Например: за дежурство" style="background:var(--surface);" /></div>
+            <div class="field"><label>Заметка / причина отгула</label><input id="m-note" type="text" enterkeyhint="done" class="input" value="${escHtml(note)}" placeholder="Например: за дежурство" style="background:var(--surface);" /></div>
           </div>
         ` : ''}
 
@@ -2232,7 +2270,7 @@ function openDayModal(dateStr, isPeriod = false) {
           const tWkPayNet = tWkPayPre * (1 - ndflRate);
           return `
             <div class="stack" style="padding:11px;border-radius:16px;background:var(--surface-2);">
-              <div class="field"><label>Город / цель поездки</label><input id="m-tcity" type="text" enterkeyhint="done" class="input" value="${tripCity}" placeholder="Например, Казань" style="background:var(--surface);" /></div>
+              <div class="field"><label>Город / цель поездки</label><input id="m-tcity" type="text" enterkeyhint="done" class="input" value="${escHtml(tripCity)}" placeholder="Например, Казань" style="background:var(--surface);" /></div>
               <div class="field"><label>Суточные</label><button id="m-tallow-btn" class="num-field" style="background:var(--surface);"><span>${tripAllowance}</span><span class="nf-unit">₽/день</span></button></div>
               ${tripOffDays.length > 0 ? `
                 <div class="stack" style="gap:7px;padding-top:4px;border-top:1px solid var(--border);">
@@ -2278,7 +2316,7 @@ function openDayModal(dateStr, isPeriod = false) {
             <div class="row-between"><span class="text-xs font-bold text-muted">Переработка и заметка</span><button class="help-btn" data-help="overtime">?</button></div>
             <div class="grid-2">
               <div class="field"><label>Переработка</label><button id="m-ot-btn" class="num-field" style="background:var(--surface);"><span>${overtimeHours}</span><span class="nf-unit">ч</span></button></div>
-              <div class="field"><label>Заметка</label><input id="m-note" type="text" enterkeyhint="done" class="input" value="${note}" placeholder="Комментарий" style="background:var(--surface);" /></div>
+              <div class="field"><label>Заметка</label><input id="m-note" type="text" enterkeyhint="done" class="input" value="${escHtml(note)}" placeholder="Комментарий" style="background:var(--surface);" /></div>
             </div>
             ${overtimeHours > 0 ? `
               <div style="display:flex;flex-wrap:wrap;gap:5px;">${OVERTIME_RULES.map(r => `<button data-otr="${r.id}" class="btn btn-sm ${overtimeRule === r.id ? 'btn-primary' : 'btn-ghost'}" style="background:${overtimeRule === r.id ? 'var(--primary)' : 'var(--surface)'};">${r.label}</button>`).join('')}</div>
@@ -2457,7 +2495,7 @@ function openAddCompOffModal(editItem = null) {
     showModal(
       `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">💤 ${editItem ? 'Изменить отгул' : 'Добавить отгул'}</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`,
       `<div class="stack">
-         <div class="field"><label>Заметка / повод</label><input id="co-reason" type="text" enterkeyhint="done" class="input" value="${reason}" placeholder="Например: дежурство в субботу" /></div>
+         <div class="field"><label>Заметка / повод</label><input id="co-reason" type="text" enterkeyhint="done" class="input" value="${escHtml(reason)}" placeholder="Например: дежурство в субботу" /></div>
          <div class="list-item" style="padding:9px 12px;"><span class="text-xs text-muted">Использовать до (+1 год по ТК РФ)</span><span class="text-xs font-extrabold text-primary">${getExp(earnedDate)}</span></div>
          <div class="field"><label>Дата, когда заработан отгул</label><button id="co-date-btn" class="picker-btn"><span>${formatRuDateFull(earnedDate)}</span><span>📅</span></button></div>
        </div>`,
@@ -2482,13 +2520,7 @@ function openAddCompOffModal(editItem = null) {
 // =========================================================================
 function renderSettingsTab() {
   const s = state.settings;
-  let weekTotalMins = 0;
-  for (let dow = 1; dow <= 5; dow++) {
-    const ov = s.weekdayOverrides?.[dow];
-    const st = ov ? ov.start : s.workStart, en = ov ? ov.end : s.workEnd;
-    const lu = ov ? (Number(ov.lunch) || 0) : (Number(s.lunchMinutes) || 0);
-    weekTotalMins += Math.max(60, getShiftSpanMins(st, en) - lu);
-  }
+  const weekTotalMins = getAverageWeeklyMins(s);
 
   return `
     <!-- Тема -->
@@ -2518,7 +2550,7 @@ function renderSettingsTab() {
       <div class="grid-3">
         <div class="field"><label>Начало</label><button id="btn-wstart" class="picker-btn"><span>${s.workStart}</span><span>🕒</span></button></div>
         <div class="field"><label>Конец</label><button id="btn-wend" class="picker-btn"><span>${s.workEnd}</span><span>🕒</span></button></div>
-        <div class="field"><label>Обед</label><button id="s-lunch-btn" class="num-field"><span>${s.lunchMinutes}</span><span class="nf-unit">м</span></button></div>
+        <div class="field"><label>Обед</label><button id="s-lunch-btn" class="num-field"><span>${s.lunchMinutes}</span><span class="nf-unit">мин</span></button></div>
       </div>
 
       <div>
@@ -2552,12 +2584,12 @@ function renderSettingsTab() {
       ${state.shiftTemplates.length ? state.shiftTemplates.map(t => `
         <div class="list-item" style="padding:9px 12px;">
           <div style="min-width:0;flex:1;">
-            <div class="text-sm font-bold">${t.emoji} ${t.name}</div>
+            <div class="text-sm font-bold">${escHtml(t.emoji)} ${escHtml(t.name)}</div>
             <div class="text-xs text-muted">${getTemplateMetaText(t)}</div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-            <button data-edit-tpl="${t.id}" class="btn btn-soft btn-sm" title="Редактировать">✎</button>
-            <button data-del-tpl="${t.id}" class="btn btn-danger btn-sm" title="Удалить">✕</button>
+            <button data-edit-tpl="${escHtml(t.id)}" class="btn btn-soft btn-sm" title="Редактировать">✎</button>
+            <button data-del-tpl="${escHtml(t.id)}" class="btn btn-danger btn-sm" title="Удалить">✕</button>
           </div>
         </div>
       `).join('') : `<div class="text-xs text-muted" style="text-align:center;">Шаблонов пока нет. Нажми «+ Добавить».</div>`}
@@ -2575,7 +2607,7 @@ function renderSettingsTab() {
 
       <div class="${s.inputMode === 'pretax' ? 'grid-2' : ''}">
         <div class="field"><label>Сумма</label><button id="s-rate-btn" class="num-field"><span>${Number(s.baseRate).toLocaleString('ru-RU')}</span><span class="nf-unit">₽</span></button></div>
-        ${s.inputMode === 'pretax' ? `<div class="field"><label>НДФЛ</label><button id="s-ndfl-btn" class="num-field"><span>${s.ndflRate}</span><span class="nf-unit">%</span></button></div>` : ''}
+        ${s.inputMode === 'pretax' ? `<div class="field"><label>НДФЛ</label><button id="s-ndfl-btn" class="num-field"><span>${getNdflPercent(s.ndflRate)}</span><span class="nf-unit">%</span></button></div>` : ''}
       </div>
 
       <div>
@@ -2634,6 +2666,8 @@ function renderSettingsTab() {
       </div>
       <button id="btn-reset" class="btn btn-danger btn-full">Сбросить все данные</button>
     </div>
+
+    <div class="text-xs" style="text-align:center;padding:4px 0 8px;color:var(--text-soft);font-weight:600;letter-spacing:0.02em;user-select:none;">Смена+ • v${APP_VERSION}</div>
   `;
 }
 
@@ -2655,10 +2689,10 @@ function openWeekdayOverrideModal(dow) {
            <div class="grid-3">
              <div class="field"><label>Начало</label><button id="wd-st" class="picker-btn"><span>${start}</span><span>🕒</span></button></div>
              <div class="field"><label>Конец</label><button id="wd-en-t" class="picker-btn"><span>${end}</span><span>🕒</span></button></div>
-             <div class="field"><label>Обед</label><button id="wd-lu" class="num-field"><span>${lunch}</span><span class="nf-unit">м</span></button></div>
+             <div class="field"><label>Обед</label><button id="wd-lu" class="num-field"><span>${lunch}</span><span class="nf-unit">мин</span></button></div>
            </div>
            <div class="text-xs text-muted">Чистая смена: <strong class="text-primary">${minsToCleanStr(net)}</strong></div>
-         ` : `<div class="text-xs text-muted">Используется базовое время смены (${state.settings.workStart}–${state.settings.workEnd}, обед ${state.settings.lunchMinutes}м).</div>`}
+         ` : `<div class="text-xs text-muted">Используется базовое время смены (${state.settings.workStart}–${state.settings.workEnd}, обед ${state.settings.lunchMinutes} мин).</div>`}
        </div>`,
       `<button id="wd-save" class="btn btn-primary btn-full">Сохранить</button>`,
       () => {
@@ -2681,17 +2715,36 @@ function openWeekdayOverrideModal(dow) {
   draw();
 }
 
+function openConfirmResetModal() {
+  showSubModal(
+    `<div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Сбросить все данные?</h3><button class="btn btn-ghost btn-sm" id="rst-close">✕</button></div>`,
+    `<p class="text-sm text-muted" style="margin:0;line-height:1.5;">Будут удалены все смены, переработки, премии, командировки, отгулы и настройки. Это действие нельзя отменить.</p>`,
+    `<div class="grid-2"><button id="rst-cancel" class="btn btn-ghost btn-confirm">Отмена</button><button id="rst-ok" class="btn btn-danger btn-confirm">Сбросить</button></div>`,
+    () => {
+      document.getElementById('rst-close').onclick = closeSubModal;
+      document.getElementById('rst-cancel').onclick = closeSubModal;
+      document.getElementById('rst-ok').onclick = () => {
+        state = structuredClone(DEFAULT_STATE);
+        saveState();
+        closeSubModal();
+        render();
+        showToast('Все данные сброшены');
+      };
+    }
+  );
+}
+
 // =========================================================================
 // 15. ГЛАВНЫЙ РЕНДЕР И НАВИГАЦИЯ
 // =========================================================================
 function goPrevMonth() {
-  if (state.viewYear === MIN_YEAR && state.viewMonth === 0) return;
+  if (state.viewYear < MIN_YEAR || (state.viewYear === MIN_YEAR && state.viewMonth === 0)) return;
   swipeAnim = 'cal-slide-right';
   if (state.viewMonth === 0) { state.viewYear--; state.viewMonth = 11; } else state.viewMonth--;
   saveState(); render();
 }
 function goNextMonth() {
-  if (state.viewYear === MAX_YEAR && state.viewMonth === 11) return;
+  if (state.viewYear > MAX_YEAR || (state.viewYear === MAX_YEAR && state.viewMonth === 11)) return;
   swipeAnim = 'cal-slide-left';
   if (state.viewMonth === 11) { state.viewYear++; state.viewMonth = 0; } else state.viewMonth++;
   saveState(); render();
@@ -2733,7 +2786,7 @@ function bindEvents() {
   const mPick = document.getElementById('month-title-pick');
   if (mPick) mPick.onclick = () => { if (Date.now() - lastMonthBarSwipeAt < 350) return; openMonthYearPicker(); };
   const jToday = document.getElementById('jump-today');
-  if (jToday) jToday.onclick = () => { state.viewYear = 2026; state.viewMonth = 11; saveState(); render(); };
+  if (jToday) jToday.onclick = () => { const today = getClampedToday(); state.viewYear = today.year; state.viewMonth = today.month; saveState(); render(); };
 
   const monthBarSwipe = document.getElementById('month-bar-swipe');
   if (monthBarSwipe) {
@@ -2794,7 +2847,6 @@ function bindEvents() {
     };
   });
   document.querySelectorAll('[data-edit-payout]').forEach(b => { b.onclick = () => openPayoutDateOverrideModal(b.dataset.editPayout); });
-  document.querySelectorAll('[data-open-day]').forEach(b => { b.onclick = () => openDayModal(b.dataset.openDay, false); });
 
   const btnAddOt = document.getElementById('btn-add-overtime');
   if (btnAddOt) btnAddOt.onclick = () => openOvertimeModal(null);
@@ -2922,22 +2974,47 @@ function bindEvents() {
 
   const btnExp = document.getElementById('btn-export');
   if (btnExp) btnExp.onclick = () => requirePro('Экспорт бэкапа JSON', () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
-    a.download = 'smena-plus-v6-backup.json'; a.click(); showToast('Бэкап скачан');
+    a.href = url;
+    a.download = `smena-plus-v${APP_VERSION}-backup.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast('Бэкап скачан');
   });
   const btnImpTr = document.getElementById('btn-import-trigger'), inpImp = document.getElementById('input-import');
   if (btnImpTr && inpImp) {
     btnImpTr.onclick = () => requirePro('Импорт бэкапа JSON', () => inpImp.click());
     inpImp.onchange = e => {
-      const f = e.target.files?.[0]; if (!f) return;
+      const f = e.target.files?.[0];
+      if (!f) { inpImp.value = ''; return; }
       const r = new FileReader();
-      r.onload = () => { try { state = { ...structuredClone(DEFAULT_STATE), ...JSON.parse(r.result) }; saveState(); render(); showToast('Бэкап загружен'); } catch { showToast('Ошибка файла'); } };
+      r.onload = () => {
+        try {
+          const parsed = JSON.parse(r.result);
+          if (!isPlainObject(parsed)) {
+            showToast('Некорректный формат файла бэкапа');
+            return;
+          }
+          state = normalizeState(parsed);
+          saveState();
+          render();
+          showToast('Бэкап загружен');
+        } catch {
+          showToast('Не удалось прочитать JSON-файл');
+        } finally {
+          inpImp.value = '';
+        }
+      };
+      r.onerror = () => {
+        inpImp.value = '';
+        showToast('Ошибка чтения файла');
+      };
       r.readAsText(f);
     };
   }
   const btnRes = document.getElementById('btn-reset');
-  if (btnRes) btnRes.onclick = () => { state = structuredClone(DEFAULT_STATE); saveState(); render(); showToast('Все данные сброшены'); };
+  if (btnRes) btnRes.onclick = openConfirmResetModal;
 }
 
 document.getElementById('btn-theme-toggle').onclick = toggleTheme;
@@ -2952,6 +3029,7 @@ if (brandBtn) {
   document.getElementById('btn-tier-pill').onclick = openSettingsFromHeader;
 }
 
+document.title = `Смена+ v${APP_VERSION} — График, ЗП, переработки и отгулы`;
 initTelegramSwipeGuard();
 applyTheme();
 render();

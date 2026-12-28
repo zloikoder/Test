@@ -9,6 +9,69 @@ const formatRuDateFull = s => { const [y, m, d] = s.split('-').map(Number); retu
 const formatMoney = n => Math.round(n || 0).toLocaleString('ru-RU') + ' ₽';
 const getDaysInMonth = (y, m) => new Date(y, m + 1, 0).getDate();
 
+function getClampedToday() {
+  const now = new Date();
+  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  if (y < MIN_YEAR) return { year: MIN_YEAR, month: 0, day: 1 };
+  if (y > MAX_YEAR) return { year: MAX_YEAR, month: 11, day: 31 };
+  return { year: y, month: m, day: d };
+}
+
+function getDefaultCycleStartDate() {
+  const t = getClampedToday();
+  return toDateStr(t.year, t.month, 1);
+}
+
+function parseNumberOrDefault(val, fallback) {
+  if (val === null || val === undefined || typeof val === 'boolean') return fallback;
+  if (typeof val === 'string' && val.trim() === '') return fallback;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+function getNdflPercent(raw = state.settings.ndflRate) {
+  return Math.max(0, Math.min(99, parseNumberOrDefault(raw, 13)));
+}
+
+function getNdflRate(raw = state.settings.ndflRate) {
+  return getNdflPercent(raw) / 100;
+}
+
+function getDefaultTripAllowance(raw = state.settings.tripDailyAllowance) {
+  return Math.max(0, parseNumberOrDefault(raw, 700));
+}
+
+function getAverageWeeklyMins(s = state.settings) {
+  const getDowMins = dow => {
+    const ov = s.weekdayOverrides && s.weekdayOverrides[dow];
+    const st = ov ? ov.start : s.workStart;
+    const en = ov ? ov.end : s.workEnd;
+    const lu = ov ? Math.max(0, parseNumberOrDefault(ov.lunch, 0)) : Math.max(0, parseNumberOrDefault(s.lunchMinutes, 0));
+    return Math.max(60, getShiftSpanMins(st, en) - lu);
+  };
+  if (s.scheduleType === '5/2') {
+    let sum = 0;
+    for (let dow = 1; dow <= 5; dow++) sum += getDowMins(dow);
+    return sum;
+  }
+  const map = {
+    '2/2': [2, 2],
+    '1/3': [1, 3],
+    '3/3': [3, 3],
+    'custom': [Math.max(1, Number(s.customWorkDays) || 1), Math.max(1, Number(s.customOffDays) || 1)]
+  };
+  const [w, o] = map[s.scheduleType] || [2, 2];
+  const cycleLen = w + o;
+  const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+  const periodDays = (cycleLen * 7) / gcd(cycleLen, 7);
+  const startDow = parseDateStr(s.cycleStartDate || getDefaultCycleStartDate()).getDay();
+  let totalMins = 0;
+  for (let i = 0; i < periodDays; i++) {
+    if ((i % cycleLen) < w) totalMins += getDowMins((startDow + i) % 7);
+  }
+  return Math.round(totalMins / (periodDays / 7));
+}
+
 function timeToMins(hhmm) { const [h, m] = (hhmm || '08:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); }
 function minsToShortStr(mins) { const m = Math.max(0, Math.round(mins)); const h = Math.floor(m / 60), r = m % 60; return r > 0 ? `${h}ч${r}м` : `${h}ч`; }
 function minsToSpacedStr(mins) { const m = Math.max(0, Math.round(mins)); const h = Math.floor(m / 60), r = m % 60; return r > 0 ? `${h}ч ${pad2(r)}м` : `${h}ч 00м`; }
@@ -84,7 +147,7 @@ function isScheduledWorkDay(dateStr) {
   const map = { '2/2': [2, 2], '1/3': [1, 3], '3/3': [3, 3], 'custom': [Math.max(1, Number(s.customWorkDays) || 1), Math.max(1, Number(s.customOffDays) || 1)] };
   const [w, o] = map[s.scheduleType] || [2, 2];
   const total = w + o;
-  const diff = Math.round((parseDateStr(dateStr) - parseDateStr(s.cycleStartDate || '2026-12-01')) / 86400000);
+  const diff = Math.round((parseDateStr(dateStr) - parseDateStr(s.cycleStartDate || getDefaultCycleStartDate())) / 86400000);
   return (((diff % total) + total) % total) < w;
 }
 
@@ -181,7 +244,7 @@ function calcOvertimeForDay(hours, rule, hourlyRatePreTax, ndflRate) {
 }
 
 function getExtraPayoutsForMonth(year, month, workedRatio = 1) {
-  const ndflRate = (Number(state.settings.ndflRate) || 13) / 100;
+  const ndflRate = getNdflRate();
   const results = [];
   for (const p of state.extraPayouts) {
     const dt = parseDateStr(p.date);
@@ -237,7 +300,7 @@ function getExtraPayoutsForMonth(year, month, workedRatio = 1) {
 function calculateMonth(year, month) {
   const s = state.settings;
   const daysCount = getDaysInMonth(year, month);
-  const ndflRate = (Number(s.ndflRate) || 13) / 100;
+  const ndflRate = getNdflRate(s.ndflRate);
   const weeklyNorm = Number(s.weeklyNorm) || 40;
   const dailyNorm = weeklyNorm / 5;
 
@@ -335,7 +398,7 @@ function calculateMonth(year, month) {
       if (scheduled) { absenceWorkDays++; sickMissedWorkDays++; if (s.payType === 'salary') sickDedPreTax += dailyRatePreTax; }
     } else if (status === 'trip') {
       tripDays++;
-      const allow = Number(ov.tripAllowance ?? s.tripDailyAllowance) || 0;
+      const allow = Math.max(0, parseNumberOrDefault(ov.tripAllowance, getDefaultTripAllowance(s.tripDailyAllowance)));
       tripAllowanceFree += Math.min(allow, 700);
       tripAllowanceTaxable += Math.max(0, allow - 700);
       if (scheduled) {
@@ -369,8 +432,17 @@ function calculateMonth(year, month) {
   const denomDays = s.payType === 'salary' ? (rfWorkdays || 1) : (scheduledDaysCount || 1);
   const workedRatio = Math.max(0, Math.min(1, (denomDays - absenceWorkDays) / denomDays));
 
-  const vacationPayPreTax = vacationCalDays > 0 ? vacationCalDays * (preTaxBase / 29.3) : 0;
-  const sickPayPreTax = sickCalDays > 0 ? sickCalDays * ((preTaxBase * 12) / 365 * 0.8) : 0;
+  let monthlyEquivPreTax = preTaxBase;
+  if (s.payType === 'hourly') {
+    const monthHoursBasis = scheduledTotalHours > 0 ? scheduledTotalHours : rfNormHours;
+    monthlyEquivPreTax = hourlyRatePreTax * monthHoursBasis;
+  } else if (s.payType === 'shift') {
+    const monthShiftsBasis = scheduledDaysCount > 0 ? scheduledDaysCount : rfWorkdays;
+    monthlyEquivPreTax = dailyRatePreTax * monthShiftsBasis;
+  }
+
+  const vacationPayPreTax = vacationCalDays > 0 ? vacationCalDays * (monthlyEquivPreTax / 29.3) : 0;
+  const sickPayPreTax = sickCalDays > 0 ? sickCalDays * ((monthlyEquivPreTax * 12) / 365 * 0.8) : 0;
 
   const extras = getExtraPayoutsForMonth(year, month, workedRatio);
   const extrasTaxablePreTax = extras.reduce((acc, e) => acc + e.taxablePreTax, 0);
@@ -446,7 +518,7 @@ function getTripsLog() {
     const ov = state.overrides[ds];
     const last = groups[groups.length - 1];
     const city = ov.tripCity || 'Командировка';
-    const dayAllow = Number(ov.tripAllowance ?? state.settings.tripDailyAllowance) || 0;
+    const dayAllow = Math.max(0, parseNumberOrDefault(ov.tripAllowance, getDefaultTripAllowance()));
     const isNext = last && Math.round((parseDateStr(ds) - parseDateStr(last.endDate)) / 86400000) === 1;
     let group;
     if (last && isNext && last.city === city) {

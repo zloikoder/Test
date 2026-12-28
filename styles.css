@@ -219,16 +219,6 @@ body {
 .legend-item { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
 .legend-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
 
-/* Hero Money Card */
-.hero-card {
-  background: linear-gradient(135deg, #4f46e5 0%, #6d28d9 100%);
-  color: #fff; border-radius: 24px; padding: 18px;
-  box-shadow: 0 12px 30px rgba(79, 70, 229, 0.28);
-}
-.hero-amount { font-size: 29px; font-weight: 800; letter-spacing: -0.03em; margin: 4px 0 2px; }
-.hero-sub { font-size: 12px; opacity: 0.88; }
-.hero-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.18); }
-
 /* Segmented Control */
 .segmented {
   display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
@@ -446,7 +436,7 @@ body {
   animation: popIn 0.16s cubic-bezier(0.16, 1, 0.3, 1);
   overflow: hidden;
 }
-.sheet-head { padding: 12px 16px 8px; flex-shrink: 0; }
+.sheet-head { padding: 12px 16px 8px; flex-shrink: 0; touch-action: none; }
 .sheet-body {
   padding: 4px 16px 14px; flex: 1;
   overflow-y: auto; -webkit-overflow-scrolling: touch;
@@ -495,7 +485,6 @@ body {
 }
 
 /* V7.2: Swipe-to-dismiss & shift template list */
-.sheet-head { touch-action: none; }
 .modal-sheet.is-dragging, .submodal-card.is-dragging {
   animation: none !important;
   will-change: transform;
