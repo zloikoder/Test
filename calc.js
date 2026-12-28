@@ -15,6 +15,11 @@ function minsToSpacedStr(mins) { const m = Math.max(0, Math.round(mins)); const 
 function minsToCleanStr(mins) { const m = Math.max(0, Math.round(mins)); const h = Math.floor(m / 60), r = m % 60; return r > 0 ? `${h}ч ${r}м` : `${h}ч`; }
 function hoursToCleanStr(h) { return minsToCleanStr(h * 60); }
 function getShiftSpanMins(startStr, endStr) { let diff = timeToMins(endStr) - timeToMins(startStr); if (diff <= 0) diff += 24 * 60; return diff; }
+function getStdShiftHours() {
+  const s = state.settings;
+  const hrs = Math.max(1, (getShiftSpanMins(s.workStart, s.workEnd) - (Number(s.lunchMinutes) || 0)) / 60);
+  return Math.round(hrs * 100) / 100;
+}
 
 function getDayTimeInfo(dateStr, rf) {
   const s = state.settings;
@@ -121,6 +126,18 @@ function syncCompOffForWeekendWork(dateStr, isAdding, noteText = '') {
   if (isAdding) {
     const reason = noteText.trim() || 'Выход в выходной (1× + отгул)';
     if (idx === -1) state.compOffs.push({ id: 'co_ww_' + dateStr, earnedDate: dateStr, reason, source: 'weekend_work', usedDate: null });
+    else state.compOffs[idx].reason = reason;
+  } else if (idx !== -1 && !state.compOffs[idx].usedDate) {
+    state.compOffs.splice(idx, 1);
+  }
+}
+
+function syncCompOffForTripWeekend(dateStr, isAdding, city = '', noteText = '') {
+  const idx = state.compOffs.findIndex(c => c.source === 'trip_weekend' && c.earnedDate === dateStr);
+  if (isAdding) {
+    const fallback = city ? `Командировка (${city}): выходной` : 'Командировка: работа/дорога в выходной';
+    const reason = (noteText || '').trim() || fallback;
+    if (idx === -1) state.compOffs.push({ id: 'co_tw_' + dateStr, earnedDate: dateStr, reason, source: 'trip_weekend', usedDate: null });
     else state.compOffs[idx].reason = reason;
   } else if (idx !== -1 && !state.compOffs[idx].usedDate) {
     state.compOffs.splice(idx, 1);
@@ -326,8 +343,11 @@ function calculateMonth(year, month) {
         if (d <= 15) workedFirstHalf++;
         if (s.payType === 'hourly') basePayPreTax += tInfo.netHours * hourlyRatePreTax;
         if (s.payType === 'shift') basePayPreTax += dailyRatePreTax;
-      } else if (ov.tripWeekendPay === '2x') {
-        weekendWorkPreTax += stdShiftHours * hourlyRatePreTax * 2;
+      } else if (ov.tripWeekendPay === '2x' || ov.tripWeekendPay === '1x_comp') {
+        const hrs = Number(ov.tripWeekendHours) > 0 ? Number(ov.tripWeekendHours) : stdShiftHours;
+        const mult = ov.tripWeekendPay === '1x_comp' ? 1 : 2;
+        weekendWorkPreTax += hrs * hourlyRatePreTax * mult;
+        workedHours += hrs;
       }
     } else if (status === 'weekend_work') {
       const hrs = Number(ov.weekendHours) || stdShiftHours;
@@ -398,20 +418,59 @@ function calculateMonth(year, month) {
   };
 }
 
+function formatTripWeekendBadge(weekendDays) {
+  const total = weekendDays.length;
+  if (!total) return '';
+  let cRest = 0, c2x = 0, c1x = 0;
+  weekendDays.forEach(w => {
+    if (w.pay === '2x') c2x++;
+    else if (w.pay === '1x_comp') c1x++;
+    else cRest++;
+  });
+  if (c2x === total) return `${total} вых.: 2×`;
+  if (c1x === total) return `${total} вых.: 1×+отг.`;
+  if (cRest === total) return `${total} вых.: отдых`;
+
+  const parts = [];
+  if (c2x > 0) parts.push(c2x === 1 && total === 2 ? '2×' : `2× (${c2x})`);
+  if (c1x > 0) parts.push(c1x === 1 && total === 2 ? '1×+отг.' : `1×+отг. (${c1x})`);
+  if (cRest > 0) parts.push(cRest === 1 && total === 2 ? 'отдых' : `отдых (${cRest})`);
+  return `${total} вых.: ${total === 2 ? parts.join(' + ') : parts.join(', ')}`;
+}
+
 function getTripsLog() {
   const days = Object.keys(state.overrides).filter(ds => state.overrides[ds]?.status === 'trip').sort();
+  const stdH = getStdShiftHours();
   const groups = [];
   for (const ds of days) {
     const ov = state.overrides[ds];
     const last = groups[groups.length - 1];
     const city = ov.tripCity || 'Командировка';
+    const dayAllow = Number(ov.tripAllowance ?? state.settings.tripDailyAllowance) || 0;
     const isNext = last && Math.round((parseDateStr(ds) - parseDateStr(last.endDate)) / 86400000) === 1;
+    let group;
     if (last && isNext && last.city === city) {
-      last.endDate = ds; last.days.push(ds);
-      last.allowance += Number(ov.tripAllowance ?? state.settings.tripDailyAllowance) || 0;
+      last.endDate = ds;
+      last.days.push(ds);
+      last.allowance += dayAllow;
+      group = last;
     } else {
-      groups.push({ startDate: ds, endDate: ds, city, days: [ds], allowance: Number(ov.tripAllowance ?? state.settings.tripDailyAllowance) || 0 });
+      group = {
+        startDate: ds, endDate: ds, city, days: [ds],
+        allowance: dayAllow, dailyAllowance: dayAllow,
+        weekendDays: [], hasPaidWeekend: false, weekendBadge: ''
+      };
+      groups.push(group);
+    }
+    if (!isScheduledWorkDay(ds)) {
+      const pay = ov.tripWeekendPay || 'standard';
+      const hours = Number(ov.tripWeekendHours) > 0 ? Number(ov.tripWeekendHours) : stdH;
+      group.weekendDays.push({ date: ds, pay, hours });
     }
   }
+  groups.forEach(g => {
+    g.hasPaidWeekend = g.weekendDays.some(w => w.pay === '2x' || w.pay === '1x_comp');
+    g.weekendBadge = formatTripWeekendBadge(g.weekendDays);
+  });
   return groups;
 }

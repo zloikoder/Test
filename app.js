@@ -88,6 +88,9 @@ function loadState() {
   }
 }
 
+const _wwMeta = DAY_TYPE_META.find(x => x.key === 'weekend_work');
+if (_wwMeta) _wwMeta.label = 'Выход в выходной';
+
 let state = loadState();
 let swipeAnim = '';
 function saveState() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {} }
@@ -113,6 +116,7 @@ let openModalCount = 0;
 let lockedScrollY = 0;
 
 function lockBodyScroll() {
+  initTelegramSwipeGuard();
   if (openModalCount === 0) {
     lockedScrollY = window.scrollY || window.pageYOffset || 0;
     document.body.style.position = 'fixed';
@@ -138,68 +142,303 @@ function unlockBodyScroll() {
   }
 }
 
-function showModal(headHtml, bodyHtml, footHtml, onMount) {
+let numPadHoldDelay = null;
+let numPadHoldInterval = null;
+function stopNumPadHold() {
+  if (numPadHoldDelay) { clearTimeout(numPadHoldDelay); numPadHoldDelay = null; }
+  if (numPadHoldInterval) { clearInterval(numPadHoldInterval); numPadHoldInterval = null; }
+  document.querySelectorAll('.np-key.is-holding').forEach(el => el.classList.remove('is-holding'));
+}
+
+function showModal(headHtml, bodyHtml, footHtml, onMount, opts = {}) {
   const ov = document.getElementById('modal-overlay');
+  const sheet = document.getElementById('modal-sheet');
   const wasHidden = ov.classList.contains('hidden');
-  document.getElementById('modal-sheet').innerHTML = `
+  const prevBody = !wasHidden ? sheet.querySelector('.sheet-body') : null;
+  const prevScrollTop = prevBody ? prevBody.scrollTop : 0;
+
+  resetModalSwipeStyles(ov, sheet);
+  ov.className = 'modal-overlay' + (opts.overlayClass ? ' ' + opts.overlayClass : '') + (wasHidden ? ' hidden' : '');
+  sheet.className = 'modal-sheet' + (opts.sheetClass ? ' ' + opts.sheetClass : '') + (!wasHidden ? ' no-anim' : '');
+
+  sheet.innerHTML = `
     <div class="sheet-head"><div class="modal-handle"></div>${headHtml}</div>
     <div class="sheet-body">${bodyHtml}</div>
     ${footHtml ? `<div class="sheet-foot">${footHtml}</div>` : ''}
   `;
   if (wasHidden) { ov.classList.remove('hidden'); lockBodyScroll(); }
+  else {
+    const newBody = sheet.querySelector('.sheet-body');
+    if (newBody) newBody.scrollTop = prevScrollTop;
+  }
   if (onMount) onMount();
 }
 function closeModal() {
   const ov = document.getElementById('modal-overlay');
+  const sheet = document.getElementById('modal-sheet');
   if (!ov.classList.contains('hidden')) {
-    ov.classList.add('hidden');
-    document.getElementById('modal-sheet').innerHTML = '';
+    resetModalSwipeStyles(ov, sheet);
+    ov.className = 'modal-overlay hidden';
+    sheet.className = 'modal-sheet';
+    sheet.innerHTML = '';
     unlockBodyScroll();
   }
 }
 document.getElementById('modal-overlay').onclick = e => { if (e.target.id === 'modal-overlay') closeModal(); };
 
-function showSubModal(headHtml, bodyHtml, footHtml, onMount) {
+function showSubModal(headHtml, bodyHtml, footHtml, onMount, opts = {}) {
   const ov = document.getElementById('submodal-overlay');
+  const card = document.getElementById('submodal-card');
   const wasHidden = ov.classList.contains('hidden');
-  document.getElementById('submodal-card').innerHTML = `
+  const prevBody = !wasHidden ? card.querySelector('.sheet-body') : null;
+  const prevScrollTop = prevBody ? prevBody.scrollTop : 0;
+
+  resetModalSwipeStyles(ov, card);
+  ov.className = 'submodal-overlay' + (opts.overlayClass ? ' ' + opts.overlayClass : '') + (wasHidden ? ' hidden' : '');
+  card.className = 'submodal-card' + (opts.sheetClass ? ' ' + opts.sheetClass : '') + (!wasHidden ? ' no-anim' : '');
+
+  card.innerHTML = `
     <div class="sheet-head" style="padding-top:14px;">${headHtml}</div>
     <div class="sheet-body">${bodyHtml}</div>
     ${footHtml ? `<div class="sheet-foot" style="padding-bottom:14px;">${footHtml}</div>` : ''}
   `;
   if (wasHidden) { ov.classList.remove('hidden'); lockBodyScroll(); }
+  else {
+    const newBody = card.querySelector('.sheet-body');
+    if (newBody) newBody.scrollTop = prevScrollTop;
+  }
   if (onMount) onMount();
 }
 function closeSubModal() {
   const ov = document.getElementById('submodal-overlay');
+  const card = document.getElementById('submodal-card');
   if (!ov.classList.contains('hidden')) {
-    ov.classList.add('hidden');
-    document.getElementById('submodal-card').innerHTML = '';
+    resetModalSwipeStyles(ov, card);
+    ov.className = 'submodal-overlay hidden';
+    card.className = 'submodal-card';
+    card.innerHTML = '';
     unlockBodyScroll();
   }
 }
 document.getElementById('submodal-overlay').onclick = e => { if (e.target.id === 'submodal-overlay') closeSubModal(); };
 
-function showTopModal(headHtml, bodyHtml, footHtml, onMount) {
+function showTopModal(headHtml, bodyHtml, footHtml, onMount, opts = {}) {
   const ov = document.getElementById('topmodal-overlay');
+  const sheet = document.getElementById('topmodal-sheet');
   const wasHidden = ov.classList.contains('hidden');
-  document.getElementById('topmodal-sheet').innerHTML = `
+  const prevBody = !wasHidden ? sheet.querySelector('.sheet-body') : null;
+  const prevScrollTop = prevBody ? prevBody.scrollTop : 0;
+
+  resetModalSwipeStyles(ov, sheet);
+  ov.className = 'topmodal-overlay' + (opts.overlayClass ? ' ' + opts.overlayClass : '') + (wasHidden ? ' hidden' : '');
+  sheet.className = 'modal-sheet' + (opts.sheetClass ? ' ' + opts.sheetClass : '') + (!wasHidden ? ' no-anim' : '');
+
+  sheet.innerHTML = `
     <div class="sheet-head"><div class="modal-handle"></div>${headHtml}</div>
     <div class="sheet-body">${bodyHtml}</div>
     ${footHtml ? `<div class="sheet-foot">${footHtml}</div>` : ''}
   `;
   if (wasHidden) { ov.classList.remove('hidden'); lockBodyScroll(); }
+  else {
+    const newBody = sheet.querySelector('.sheet-body');
+    if (newBody) newBody.scrollTop = prevScrollTop;
+  }
   if (onMount) onMount();
 }
 function closeTopModal() {
+  stopNumPadHold();
   const ov = document.getElementById('topmodal-overlay');
+  const sheet = document.getElementById('topmodal-sheet');
   if (!ov.classList.contains('hidden')) {
-    ov.classList.add('hidden');
-    document.getElementById('topmodal-sheet').innerHTML = '';
+    resetModalSwipeStyles(ov, sheet);
+    ov.className = 'topmodal-overlay hidden';
+    sheet.className = 'modal-sheet';
+    sheet.innerHTML = '';
     unlockBodyScroll();
   }
 }
 document.getElementById('topmodal-overlay').onclick = e => { if (e.target.id === 'topmodal-overlay') closeTopModal(); };
+
+// =========================================================================
+// 3.1 ЗАЩИТА ОТ СВОРАЧИВАНИЯ В TELEGRAM MINI APP И СВАЙП ЗАКРЫТИЯ ШТОРОК
+// =========================================================================
+function initTelegramSwipeGuard() {
+  try {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) {
+      if (typeof tg.ready === 'function') tg.ready();
+      if (typeof tg.expand === 'function') tg.expand();
+      if (typeof tg.disableVerticalSwipes === 'function') tg.disableVerticalSwipes();
+    }
+    if (window.TelegramWebviewProxy && typeof window.TelegramWebviewProxy.postEvent === 'function') {
+      window.TelegramWebviewProxy.postEvent('web_app_setup_swipe_behavior', JSON.stringify({ allow_vertical_swipe: false }));
+    }
+  } catch {}
+}
+
+function resetModalSwipeStyles(ov, container) {
+  if (ov) {
+    ov.style.transition = '';
+    ov.style.opacity = '';
+  }
+  if (container) {
+    container.classList.remove('is-dragging');
+    container.style.transition = '';
+    container.style.transform = '';
+  }
+}
+
+function hasScrolledAncestor(target, stopAt) {
+  let el = target;
+  while (el && el !== stopAt && el !== document.body) {
+    if (el.scrollHeight > el.clientHeight + 1 && el.scrollTop > 1) return true;
+    el = el.parentElement;
+  }
+  const body = stopAt.querySelector('.sheet-body');
+  if (body && body.scrollTop > 1) return true;
+  return false;
+}
+
+function attachSwipeToDismiss(overlayId, containerId, onClose) {
+  const ov = document.getElementById(overlayId);
+  const container = document.getElementById(containerId);
+  if (!ov || !container) return;
+
+  const DEAD_ZONE = 10;
+  const MIN_DIST = 100;
+  const FLICK_MIN_DIST = 55;
+  const FLICK_MIN_VEL = 0.55; // px/ms
+
+  let tracking = false;
+  let dragging = false;
+  let cancelled = false;
+  let closing = false;
+  let startedInHead = false;
+  let startX = 0, startY = 0;
+  let prevY = 0, prevTime = 0;
+  let lastY = 0, lastTime = 0;
+  let currentDy = 0;
+
+  container.addEventListener('touchstart', e => {
+    if (closing || ov.classList.contains('hidden')) return;
+    if (!e.touches || e.touches.length !== 1) { tracking = false; return; }
+
+    const target = e.target;
+    startedInHead = !!target.closest('.sheet-head, .modal-handle');
+
+    // Не перехватываем интерактивные виджеты (барабаны времени, 2D-цвет, клавиши NumPad, поля ввода)
+    if (!startedInHead) {
+      if (target.closest('.wheel-wrap, .wheel-col, canvas, .cp-canvas-wrap, .cp-hue-canvas, .np-key, input, textarea')) {
+        tracking = false;
+        return;
+      }
+      if (hasScrolledAncestor(target, container)) {
+        tracking = false;
+        return;
+      }
+    }
+
+    const t = e.touches[0];
+    tracking = true;
+    dragging = false;
+    cancelled = false;
+    startX = t.clientX;
+    startY = lastY = prevY = t.clientY;
+    lastTime = prevTime = Date.now();
+    currentDy = 0;
+  }, { passive: true });
+
+  container.addEventListener('touchmove', e => {
+    if (!tracking || cancelled || closing || !e.touches || e.touches.length !== 1) return;
+
+    const t = e.touches[0];
+    const dx = t.clientX - startX;
+    const dy = t.clientY - startY;
+
+    if (!dragging) {
+      if (Math.hypot(dx, dy) < DEAD_ZONE) return;
+
+      // Если палец пошёл вверх, по диагонали/вбок или контент успел прокрутиться — отдаём нативному скроллу
+      if (dy <= 0 || dy <= Math.abs(dx) * 1.35 || (!startedInHead && hasScrolledAncestor(e.target, container))) {
+        cancelled = true;
+        tracking = false;
+        return;
+      }
+
+      dragging = true;
+      container.classList.add('is-dragging');
+      container.style.transition = 'none';
+      ov.style.transition = 'none';
+    }
+
+    // Блокируем скролл фона и перехват жеста оболочкой Telegram Mini App
+    if (e.cancelable) e.preventDefault();
+    e.stopPropagation();
+
+    const now = Date.now();
+    if (now - lastTime >= 20) {
+      prevY = lastY;
+      prevTime = lastTime;
+      lastY = t.clientY;
+      lastTime = now;
+    }
+
+    currentDy = Math.max(0, dy);
+    container.style.transform = `translateY(${currentDy}px)`;
+    const fade = Math.max(0.35, 1 - currentDy / 520);
+    ov.style.opacity = String(fade);
+  }, { passive: false });
+
+  const finishDrag = (isCancel) => {
+    if (!tracking && !dragging) return;
+    tracking = false;
+
+    if (!dragging) {
+      cancelled = false;
+      return;
+    }
+
+    dragging = false;
+    const now = Date.now();
+    const dt = Math.max(1, now - prevTime);
+    const vel = (lastY - prevY) / dt;
+    const isFreshFlick = (now - lastTime) < 120;
+    const distThreshold = Math.min(130, Math.max(MIN_DIST, container.offsetHeight * 0.25));
+    const shouldClose = !isCancel && (
+      currentDy >= distThreshold ||
+      (currentDy >= FLICK_MIN_DIST && vel >= FLICK_MIN_VEL && isFreshFlick)
+    );
+
+    if (shouldClose) {
+      closing = true;
+      container.style.transition = 'transform 0.18s ease-out';
+      ov.style.transition = 'opacity 0.18s ease-out';
+      container.style.transform = 'translateY(105%)';
+      ov.style.opacity = '0';
+      setTimeout(() => {
+        closing = false;
+        resetModalSwipeStyles(ov, container);
+        onClose();
+      }, 180);
+    } else {
+      container.style.transition = 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)';
+      ov.style.transition = 'opacity 0.22s ease';
+      container.style.transform = 'translateY(0)';
+      ov.style.opacity = '1';
+      setTimeout(() => {
+        if (!dragging && !closing) resetModalSwipeStyles(ov, container);
+      }, 230);
+    }
+  };
+
+  container.addEventListener('touchend', () => finishDrag(false), { passive: true });
+  container.addEventListener('touchcancel', () => finishDrag(true), { passive: true });
+}
+
+attachSwipeToDismiss('modal-overlay', 'modal-sheet', closeModal);
+attachSwipeToDismiss('submodal-overlay', 'submodal-card', closeSubModal);
+attachSwipeToDismiss('topmodal-overlay', 'topmodal-sheet', closeTopModal);
+
 
 let toastTimer = null;
 function showToast(msg) {
@@ -229,7 +468,10 @@ function openNumPad({ title, unit = '', value = '', allowDecimal = false, min = 
   const body = `
     <div class="numpad-display">
       <span id="np-disp" class="numpad-val">${buf === '' ? '0' : buf}</span>
-      ${unit ? `<span class="numpad-unit">${unit}</span>` : ''}
+      <div class="numpad-right">
+        ${unit ? `<span class="numpad-unit">${unit}</span>` : ''}
+        ${allowDecimal ? `<button class="numpad-clear-inline" data-np="C">Очистить</button>` : ''}
+      </div>
     </div>
     <div class="numpad-grid">
       ${['1','2','3','4','5','6','7','8','9'].map(k => `<button class="np-key" data-np="${k}">${k}</button>`).join('')}
@@ -237,32 +479,59 @@ function openNumPad({ title, unit = '', value = '', allowDecimal = false, min = 
       <button class="np-key" data-np="0">0</button>
       <button class="np-key alt" data-np="back">⌫</button>
     </div>
-    ${allowDecimal ? `<button class="btn btn-ghost btn-full btn-sm" data-np="C" style="margin-bottom:4px;">Очистить (C)</button>` : ''}
   `;
   const foot = `
     <div class="grid-2">
-      <button id="np-cancel" class="btn btn-ghost">Отмена</button>
-      <button id="np-ok" class="btn btn-primary">Готово</button>
+      <button id="np-cancel" class="btn btn-ghost btn-confirm">Отмена</button>
+      <button id="np-ok" class="btn btn-primary btn-confirm">Готово</button>
     </div>
   `;
 
   showTopModal(head, body, foot, () => {
     document.getElementById('np-x').onclick = closeTopModal;
     document.getElementById('np-cancel').onclick = closeTopModal;
-    document.querySelectorAll('[data-np]').forEach(b => {
-      b.onclick = () => {
-        const k = b.dataset.np;
-        if (k === 'C') buf = '';
-        else if (k === 'back') buf = buf.slice(0, -1);
-        else if (k === ',') { if (!buf.includes(',')) buf = (buf === '' ? '0,' : buf + ','); }
-        else {
-          if (buf === '0') buf = k;
-          else if (buf.length < 11) buf += k;
-        }
+
+    const doBackspace = () => {
+      if (buf.length > 0) {
+        buf = buf.slice(0, -1);
         renderDisplay();
-      };
+      } else {
+        stopNumPadHold();
+      }
+    };
+
+    document.querySelectorAll('[data-np]').forEach(b => {
+      const k = b.dataset.np;
+      if (k === 'back') {
+        const startHold = e => {
+          e.preventDefault();
+          stopNumPadHold();
+          b.classList.add('is-holding');
+          doBackspace();
+          numPadHoldDelay = setTimeout(() => {
+            numPadHoldInterval = setInterval(doBackspace, 65);
+          }, 340);
+        };
+        b.addEventListener('pointerdown', startHold);
+        b.addEventListener('pointerup', stopNumPadHold);
+        b.addEventListener('pointercancel', stopNumPadHold);
+        b.addEventListener('pointerleave', stopNumPadHold);
+        b.addEventListener('lostpointercapture', stopNumPadHold);
+        b.addEventListener('contextmenu', e => e.preventDefault());
+      } else {
+        b.onclick = () => {
+          if (k === 'C') buf = '';
+          else if (k === ',') { if (!buf.includes(',')) buf = (buf === '' ? '0,' : buf + ','); }
+          else {
+            if (buf === '0') buf = k;
+            else if (buf.length < 11) buf += k;
+          }
+          renderDisplay();
+        };
+      }
     });
     document.getElementById('np-ok').onclick = () => {
+      stopNumPadHold();
       if (buf === '' && allowEmpty) { closeTopModal(); onConfirm(''); return; }
       let num = parseFloat(buf.replace(',', '.'));
       if (isNaN(num)) num = 0;
@@ -270,7 +539,7 @@ function openNumPad({ title, unit = '', value = '', allowDecimal = false, min = 
       closeTopModal();
       onConfirm(num);
     };
-  });
+  }, { sheetClass: 'numpad-sheet' });
 }
 
 // =========================================================================
@@ -491,7 +760,7 @@ function openHelp(topicKey) {
     body = `<p>По ТК РФ отгул можно использовать в течение <strong>1 года</strong>, и оклад при этом <strong>не уменьшается</strong>. Все отгулы и их заметки синхронизированы между Календарём и Учётом.</p>`;
   } else if (topicKey === 'business_trip') {
     title = 'Командировки и суточные';
-    body = `<p>За рабочие дни сохраняется заработок, плюс суточные за каждый день поездки. В РФ суточные до <strong>700 ₽/день</strong> не облагаются НДФЛ, сумма свыше 700 ₽ облагается НДФЛ ${state.settings.ndflRate}%.</p>`;
+    body = `<p>За рабочие дни сохраняется заработок, плюс суточные за каждый календарный день поездки. В РФ суточные до <strong>700 ₽/день</strong> не облагаются НДФЛ, сумма свыше 700 ₽ облагается НДФЛ ${state.settings.ndflRate}%.</p><p><strong>Выходные и праздники в поездке:</strong> можно выбрать «Отдых (только суточные)», «Работа/дорога (2× оплата)» или «Работа/дорога (1× + отгул)» с вводом фактических часов и автодобавлением отгула в копилку. Каждый выходной день можно настроить отдельно прямо в Календаре.</p>`;
   } else if (topicKey === 'reconciliation') {
     title = 'Сверка «План / Факт»';
     body = `<p>Введи отдельно суммы, пришедшие на карту в Аванс и в Зарплату — приложение сразу покажет расхождение с расчётом.</p>`;
@@ -540,15 +809,15 @@ function requirePro(featureName, onAllowed) {
 // =========================================================================
 // 10. ВКЛАДКА 1: КАЛЕНДАРЬ (БЕЗ ИТОГОВ — ОНИ ПЕРЕНЕСЕНЫ В УЧЁТ)
 // =========================================================================
-function renderMonthBar() {
+function renderMonthBar(animClass = '') {
   const { viewYear: y, viewMonth: m } = state;
   const canPrev = !(y === MIN_YEAR && m === 0);
   const canNext = !(y === MAX_YEAR && m === 11);
   const isDefault = (y === 2026 && m === 11);
   return `
-    <div class="month-bar">
+    <div id="month-bar-swipe" class="month-bar">
       <button id="cal-prev" class="month-arrow" ${!canPrev ? 'disabled' : ''}>‹</button>
-      <div class="month-bar-center">
+      <div class="month-bar-center ${animClass}">
         <button id="month-title-pick" class="month-title-btn">${MONTH_NAMES[m]} ${y} <span style="font-size:11px;opacity:0.6;">▾</span></button>
         ${!isDefault ? `<button id="jump-today" class="btn btn-soft btn-sm">Сегодня</button>` : ''}
       </div>
@@ -580,7 +849,10 @@ function buildDayCellHtml(ds, isNextMonth, payoutMap, forceStatus = null) {
     if (cv.timeMode === 'total') timeHtml = `<span class="day-time" style="color:${accent};">${minsToShortStr(csNet)}</span>`;
     else if (cv.timeMode === 'range') timeHtml = `<span class="day-time" style="color:${accent};">${csStart.slice(0,2)}–${csEnd.slice(0,2)}</span>`;
   } else if (status === 'trip') {
-    accent = c.trip; bg = hexToRgba(c.trip, 0.16); border = hexToRgba(c.trip, 0.45); emoji = em.trip; lbl = 'Команд.';
+    accent = c.trip; bg = hexToRgba(c.trip, 0.16); border = hexToRgba(c.trip, 0.45); emoji = em.trip; lbl = 'Командировка';
+    if (!scheduled && (ov.tripWeekendPay === '2x' || ov.tripWeekendPay === '1x_comp')) {
+      timeHtml = `<span class="day-time" style="color:${accent};">${ov.tripWeekendPay === '1x_comp' ? '1×+Отгул' : '2×'}</span>`;
+    }
   } else if (status === 'vacation') {
     accent = c.vacation; bg = hexToRgba(c.vacation, 0.16); border = hexToRgba(c.vacation, 0.45); emoji = em.vacation; lbl = 'Отпуск';
   } else if (status === 'sick') {
@@ -630,13 +902,34 @@ function renderCalendarTab() {
   const firstDow = (new Date(y, m, 1).getDay() + 6) % 7;
 
   const payoutMap = {};
-  const addP = (ds, lbl) => { if (!payoutMap[ds]) payoutMap[ds] = []; payoutMap[ds].push(lbl); };
+  const seenPayoutSources = new Set();
+  const addP = (ds, lbl, sourceKey = null) => {
+    if (sourceKey) {
+      if (seenPayoutSources.has(sourceKey)) return;
+      seenPayoutSources.add(sourceKey);
+    }
+    if (!payoutMap[ds]) payoutMap[ds] = [];
+    if (!payoutMap[ds].includes(lbl)) payoutMap[ds].push(lbl);
+  };
   const curPrefix = `${y}-${pad2(m + 1)}`;
-  if (calc.advanceDate.actualStr.startsWith(curPrefix)) addP(calc.advanceDate.actualStr, 'Аванс');
-  const prevM = m === 0 ? 11 : m - 1, prevY = m === 0 ? y - 1 : y;
-  const prevSalDate = getResolvedPayoutDate(prevY, prevM, 'salary');
-  if (prevSalDate.actualStr.startsWith(curPrefix)) addP(prevSalDate.actualStr, 'ЗП');
-  calc.extras.forEach(ex => addP(ex.resolvedDate, ex.category === 'compensation' ? 'Комп.' : 'Премия'));
+  for (const offset of [-1, 0, 1]) {
+    const ref = new Date(y, m + offset, 1);
+    const ry = ref.getFullYear(), rm = ref.getMonth();
+    const rKey = `${ry}-${pad2(rm + 1)}`;
+    const adv = getResolvedPayoutDate(ry, rm, 'advance');
+    if (adv.actualStr.startsWith(curPrefix)) addP(adv.actualStr, 'Аванс', `${rKey}:advance`);
+    const sal = getResolvedPayoutDate(ry, rm, 'salary');
+    if (sal.actualStr.startsWith(curPrefix)) addP(sal.actualStr, 'ЗП', `${rKey}:salary`);
+  }
+  for (const [mKey, ovObj] of Object.entries(state.payoutDateOverrides || {})) {
+    if (ovObj?.advance?.date && ovObj.advance.date.startsWith(curPrefix)) {
+      addP(ovObj.advance.date, 'Аванс', `${mKey}:advance`);
+    }
+    if (ovObj?.salary?.date && ovObj.salary.date.startsWith(curPrefix)) {
+      addP(ovObj.salary.date, 'ЗП', `${mKey}:salary`);
+    }
+  }
+  calc.extras.forEach(ex => addP(ex.resolvedDate, ex.category === 'compensation' ? 'Компенсация' : 'Премия'));
 
   let cells = '';
   for (let i = 0; i < firstDow; i++) cells += `<div></div>`;
@@ -686,7 +979,7 @@ function openAppearanceModal() {
       buildDayCellHtml('2026-12-31', false, null, 'holiday'),
       cv.showNextMonth
         ? buildDayCellHtml('2027-01-01', true, null, 'holiday')
-        : `<div class="day-cell" style="opacity:0.25;border-style:dashed;justify-content:center;font-size:9px;color:var(--text-muted);text-align:center;">След.<br/>скрыт</div>`
+        : `<div class="day-cell" style="opacity:0.25;border-style:dashed;justify-content:center;font-size:8.5px;color:var(--text-muted);text-align:center;">Следующий<br/>скрыт</div>`
     ].join('');
 
     const typeRows = DAY_TYPE_META.map(item => `
@@ -702,7 +995,7 @@ function openAppearanceModal() {
 
     showModal(
       `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">🎨 Оформление</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`,
-      `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px;padding:10px;background:var(--surface-2);border-radius:18px;margin-bottom:12px;pointer-events:none;">${previewHtml}</div>
+      `<div id="ap-preview" style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px;padding:10px;background:var(--surface-2);border-radius:18px;margin-bottom:12px;pointer-events:none;">${previewHtml}</div>
        <div class="stack">
          <div>
            <div class="text-xs font-bold text-muted" style="margin-bottom:6px;">Тема интерфейса</div>
@@ -750,12 +1043,23 @@ function openAppearanceModal() {
            <div class="stack" style="gap:6px;">${typeRows}</div>
          </div>
        </div>`,
-      `<button id="m-done" class="btn btn-primary btn-full">Готово</button>`,
+      `<button id="m-done" class="btn btn-primary btn-full btn-confirm">Готово</button>`,
       () => {
         document.getElementById('m-close').onclick = closeModal;
         document.getElementById('m-done').onclick = closeModal;
         document.querySelectorAll('[data-ap-theme]').forEach(b => { b.onclick = () => { state.theme = b.dataset.apTheme; saveState(); applyTheme(); render(); draw(); }; });
-        document.getElementById('cv-title').oninput = e => { state.cellView.workTitle = e.target.value; saveState(); render(); };
+        document.getElementById('cv-title').oninput = e => {
+          state.cellView.workTitle = e.target.value; saveState(); render();
+          const pr = document.getElementById('ap-preview');
+          if (pr) pr.innerHTML = [
+            buildDayCellHtml('2026-12-14', false, { '2026-12-14': ['Аванс'] }, 'work'),
+            buildDayCellHtml('2026-12-11', false, { '2026-12-11': ['ЗП'] }, 'work'),
+            buildDayCellHtml('2026-12-31', false, null, 'holiday'),
+            state.cellView.showNextMonth
+              ? buildDayCellHtml('2027-01-01', true, null, 'holiday')
+              : `<div class="day-cell" style="opacity:0.25;border-style:dashed;justify-content:center;font-size:8.5px;color:var(--text-muted);text-align:center;">Следующий<br/>скрыт</div>`
+          ].join('');
+        };
         document.querySelectorAll('[data-tmode]').forEach(b => { b.onclick = () => { state.cellView.timeMode = b.dataset.tmode; saveState(); render(); draw(); }; });
         document.getElementById('sw-title').onclick = () => { state.cellView.showTitle = !state.cellView.showTitle; saveState(); render(); draw(); };
         document.getElementById('sw-emo').onclick = () => { state.cellView.showEmojis = !state.cellView.showEmojis; saveState(); render(); draw(); };
@@ -767,7 +1071,8 @@ function openAppearanceModal() {
         document.getElementById('preset-bright').onclick = () => { state.colors = { ...BRIGHT_COLORS }; saveState(); render(); draw(); showToast('Яркая палитра'); };
         document.getElementById('preset-reset').onclick = () => { state.colors = { ...BRIGHT_COLORS }; state.emojis = { ...DEFAULT_EMOJIS }; saveState(); render(); draw(); showToast('Сброшено'); };
         document.querySelectorAll('[data-edit-type]').forEach(b => { b.onclick = () => openDayTypeStyleSubModal(b.dataset.editType, draw); });
-      }
+      },
+      { sheetClass: 'appearance-sheet' }
     );
   };
   draw();
@@ -840,6 +1145,7 @@ function openDayTypeStyleSubModal(typeKey, onParentRefresh) {
 // =========================================================================
 function renderMoneyTab() {
   const { viewYear: y, viewMonth: m, moneyDisplayMode: mode } = state;
+  const animClass = swipeAnim; swipeAnim = '';
   const calc = calculateMonth(y, m);
   const monthKey = `${y}-${pad2(m + 1)}`;
   const rec = state.actualReceived[monthKey] || { advance: '', salary: '' };
@@ -859,23 +1165,44 @@ function renderMoneyTab() {
   };
 
   return `
-    ${renderMonthBar()}
+    ${renderMonthBar(animClass)}
 
-    <div class="segmented">
-      <button class="seg-btn ${isNet ? 'active' : ''}" data-money-mode="net">На руки</button>
-      <button class="seg-btn ${!isNet ? 'active' : ''}" data-money-mode="pretax">До НДФЛ</button>
-    </div>
-
-    <div class="hero-card">
+    <!-- Итоги месяца (перенесены из «Учёта» вместо верхнего сводного блока) -->
+    <div class="card stack" style="gap:10px;">
       <div class="row-between">
-        <span class="text-xs" style="opacity:0.88;">Итого за ${MONTH_NAMES[m].toLowerCase()} (${isNet ? 'на руки' : 'до НДФЛ'})</span>
-        <span style="font-size:10px;font-weight:700;background:rgba(255,255,255,0.18);padding:2px 8px;border-radius:999px;">НДФЛ ${state.settings.ndflRate}%</span>
+        <span class="card-title" style="margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Итоги • ${MONTH_NAMES[m]} ${y}</span>
+        <div class="mode-slider ${isNet ? 'is-net' : ''}" role="group" aria-label="Режим отображения сумм">
+          <span class="mode-slider-thumb"></span>
+          <button type="button" class="mode-slider-btn ${!isNet ? 'active' : ''}" data-money-mode="pretax">До НДФЛ</button>
+          <button type="button" class="mode-slider-btn ${isNet ? 'active' : ''}" data-money-mode="net">На руки</button>
+        </div>
       </div>
-      <div class="hero-amount">${formatMoney(isNet ? calc.totalNet : calc.totalPreTax)}</div>
-      <div class="hero-sub">${isNet ? `${formatMoney(calc.totalPreTax)} до вычета НДФЛ` : `${formatMoney(calc.totalNet)} на руки`}</div>
-      <div class="hero-grid">
-        <div><div class="text-xs" style="opacity:0.78;">Аванс (${formatRuDate(calc.advanceDate.actualStr)})</div><div class="font-bold" style="margin-top:2px;">${formatMoney(isNet ? calc.advanceNet : calc.advancePreTax)}</div></div>
-        <div><div class="text-xs" style="opacity:0.78;">ЗП (${formatRuDate(calc.salaryDate.actualStr)})</div><div class="font-bold" style="margin-top:2px;">${formatMoney(isNet ? calc.salaryNet : calc.salaryPreTax)}</div></div>
+
+      <div class="grid-2">
+        <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;">
+          <span class="text-xs text-muted">Итого (${isNet ? 'на руки' : 'до НДФЛ'})</span>
+          <span class="font-extrabold text-emerald" style="font-size:19px;">${formatMoney(isNet ? calc.totalNet : calc.totalPreTax)}</span>
+          <span class="text-xs text-muted">${isNet ? `${formatMoney(calc.totalPreTax)} до НДФЛ` : `${formatMoney(calc.totalNet)} на руки`}</span>
+        </div>
+        <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;">
+          <div class="row-between" style="width:100%;">
+            <span class="text-xs text-muted">Часы / Норма</span>
+            <button class="help-btn" data-help="hours_norm">?</button>
+          </div>
+          <span class="font-extrabold" style="font-size:17px;">${hoursToCleanStr(calc.workedHours)} / ${calc.rfNormHours}ч</span>
+          <span class="text-xs text-muted">НДФЛ ${state.settings.ndflRate}%</span>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;padding:9px 11px;">
+          <span class="text-xs text-muted">Аванс (${formatRuDate(calc.advanceDate.actualStr)})</span>
+          <span class="font-extrabold text-primary">${formatMoney(isNet ? calc.advanceNet : calc.advancePreTax)}</span>
+        </div>
+        <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;padding:9px 11px;">
+          <span class="text-xs text-muted">ЗП (${formatRuDate(calc.salaryDate.actualStr)})</span>
+          <span class="font-extrabold text-emerald">${formatMoney(isNet ? calc.salaryNet : calc.salaryPreTax)}</span>
+        </div>
       </div>
     </div>
 
@@ -900,7 +1227,7 @@ function renderMoneyTab() {
       <div class="list-item">
         <div>
           <div class="font-bold">1. Аванс • ${formatRuDate(calc.advanceDate.actualStr)}</div>
-          <div class="text-xs text-muted">${calc.advanceDate.manual ? `Вручную (${calc.advanceDate.reason})` : (calc.advanceDate.shifted ? `Перенос с ${formatRuDate(calc.advanceDate.originalStr)}` : (state.settings.advanceMode === 'days' ? 'За 1–15 число' : (state.settings.advanceMode === 'percent' ? `${state.settings.advancePercent}% оклада` : 'Фикс. сумма')))}</div>
+          <div class="text-xs text-muted">${calc.advanceDate.manual ? `Вручную (${calc.advanceDate.reason})` : (calc.advanceDate.shifted ? `Перенос с ${formatRuDate(calc.advanceDate.originalStr)}` : (state.settings.advanceMode === 'days' ? 'За 1–15 число' : (state.settings.advanceMode === 'percent' ? `${state.settings.advancePercent}% оклада` : 'Фиксированная сумма')))}</div>
         </div>
         <div style="text-align:right;">
           <div class="font-extrabold text-primary">${formatMoney(isNet ? calc.advanceNet : calc.advancePreTax)}</div>
@@ -934,14 +1261,38 @@ function renderMoneyTab() {
 
     <!-- Переработки -->
     <div class="card stack">
-      <div class="card-title" style="margin-bottom:0;"><span class="title-left">Переработки <button class="help-btn" data-help="overtime">?</button></span><span class="text-xs font-extrabold text-primary">${calc.overtimeHours} ч</span></div>
+      <div class="card-title" style="margin-bottom:0;">
+        <span class="title-left">Переработки <button class="help-btn" data-help="overtime">?</button></span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          ${calc.overtimeHours > 0 ? `<span class="text-xs font-extrabold text-primary">${calc.overtimeHours} ч</span>` : ''}
+          <button id="btn-add-overtime" class="btn btn-soft btn-sm">+ Добавить</button>
+        </div>
+      </div>
       ${calc.overtimeList.length ? `
         <div class="list-item" style="flex-direction:column;align-items:stretch;gap:4px;">
-          <div class="row-between text-xs text-muted"><span>Ставка часа: ${formatMoney(calc.hourlyRatePreTax)}</span><span>${calc.overtimeH15 > 0 ? `×1.5: ${calc.overtimeH15}ч ` : ''}${calc.overtimeH20 > 0 ? `×2.0: ${calc.overtimeH20}ч` : ''}</span></div>
+          <div class="row-between text-xs text-muted">
+            <span>Ставка часа: ${formatMoney(calc.hourlyRatePreTax)}</span>
+            <span>${[calc.overtimeH15 > 0 ? `×1.5: ${calc.overtimeH15}ч` : '', calc.overtimeH20 > 0 ? `×2.0: ${calc.overtimeH20}ч` : '', calc.overtimeH10 > 0 ? `×1.0: ${calc.overtimeH10}ч` : ''].filter(Boolean).join(' ')}</span>
+          </div>
           <div class="row-between"><span class="text-sm font-bold">Итого доплата</span><span class="font-extrabold text-emerald">+${formatMoney(isNet ? calc.overtimeNet : calc.overtimePreTax)}</span></div>
         </div>
-        ${calc.overtimeList.map(o => `<button data-open-day="${o.date}" class="list-item" style="border:none;width:100%;cursor:pointer;font-family:inherit;text-align:left;"><div><div class="text-sm font-bold" style="color:var(--text);">${formatRuDate(o.date)} • +${o.hours} ч</div><div class="text-xs text-muted">${o.formula}</div></div><span class="font-bold text-primary">+${formatMoney(isNet ? o.net : o.preTax)}</span></button>`).join('')}
-      ` : `<div class="text-xs text-muted" style="text-align:center;">Переработок нет. Нажми на день в календаре, чтобы внести часы.</div>`}
+        ${calc.overtimeList.map(o => {
+          const ovNote = (state.overrides[o.date]?.note || '').trim();
+          const payText = o.rule === 'comp' ? 'В отгул' : `+${formatMoney(isNet ? o.net : o.preTax)}`;
+          return `
+            <div class="list-item" style="padding:9px 10px;">
+              <button type="button" data-edit-overtime="${o.date}" style="flex:1;min-width:0;border:none;background:transparent;padding:0;cursor:pointer;font-family:inherit;text-align:left;">
+                <div class="text-sm font-bold" style="color:var(--text);">${formatRuDate(o.date)} • +${o.hours} ч</div>
+                <div class="text-xs text-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${o.formula}${ovNote ? ` • ${ovNote}` : ''}</div>
+              </button>
+              <div style="display:flex;align-items:center;gap:7px;flex-shrink:0;">
+                <span class="font-bold ${o.rule === 'comp' ? 'text-muted text-xs' : 'text-primary'}">${payText}</span>
+                <button type="button" data-del-overtime="${o.date}" class="btn btn-danger btn-sm" title="Удалить переработку">✕</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      ` : `<div class="text-xs text-muted" style="text-align:center;">Переработок нет. Нажми «+ Добавить» или отметь часы в календаре.</div>`}
     </div>
 
     <!-- Премии и компенсации (PRO) -->
@@ -951,7 +1302,7 @@ function renderMoneyTab() {
         <button id="btn-add-extra" class="btn btn-soft btn-sm">+ Добавить</button>
       </div>
       ${calc.extras.length ? calc.extras.map(ex => {
-        const taxLbl = ex.taxMode === 'none' ? 'без НДФЛ' : (ex.taxMode === 'partial' ? `част. НДФЛ (без налога ${formatMoney(ex.taxFree)})` : 'с НДФЛ');
+        const taxLbl = ex.taxMode === 'none' ? 'без НДФЛ' : (ex.taxMode === 'partial' ? `частичный НДФЛ (без налога ${formatMoney(ex.taxFree)})` : 'с НДФЛ');
         const prLbl = ex.ratio < 0.999 ? ` • пересчёт ${Math.round(ex.ratio * 100)}%` : '';
         return `
           <div class="list-item">
@@ -975,19 +1326,193 @@ function renderMoneyTab() {
         ${diffBadge(totalDiff)}
       </div>
       <div class="list-item" style="flex-direction:column;align-items:stretch;gap:6px;">
-        <div class="row-between"><span class="text-xs font-bold">1. Аванс (план: ${formatMoney(calc.advanceNet)})</span>${diffBadge(advDiff)}</div>
+        <div class="row-between"><span class="text-xs font-bold">1. Аванс (план на руки: ${formatMoney(calc.advanceNet)})</span>${diffBadge(advDiff)}</div>
         <button id="rec-adv-btn" class="num-field" style="background:var(--surface);">
-          <span>${advFact !== null ? advFact.toLocaleString('ru-RU') : 'Ввести факт аванса'}</span><span class="nf-unit">₽</span>
+          <span>${advFact !== null ? advFact.toLocaleString('ru-RU') : 'Пришло на карту (аванс)'}</span><span class="nf-unit">₽</span>
         </button>
       </div>
       <div class="list-item" style="flex-direction:column;align-items:stretch;gap:6px;">
-        <div class="row-between"><span class="text-xs font-bold">2. Зарплата (план: ${formatMoney(calc.salaryNet)})</span>${diffBadge(salDiff)}</div>
+        <div class="row-between"><span class="text-xs font-bold">2. Остаток / ЗП (план на руки: ${formatMoney(calc.salaryNet)})</span>${diffBadge(salDiff)}</div>
         <button id="rec-sal-btn" class="num-field" style="background:var(--surface);">
-          <span>${salFact !== null ? salFact.toLocaleString('ru-RU') : 'Ввести факт ЗП'}</span><span class="nf-unit">₽</span>
+          <span>${salFact !== null ? salFact.toLocaleString('ru-RU') : 'Пришло на карту (остаток / ЗП)'}</span><span class="nf-unit">₽</span>
         </button>
       </div>
     </div>
   `;
+}
+
+function clearOvertimeForDate(dateStr, clearMatchingNote = null) {
+  const ov = state.overrides[dateStr];
+  if (!ov) return;
+  delete ov.overtimeHours;
+  delete ov.overtimeRule;
+  if (clearMatchingNote !== null && !ov.status && (ov.note || '').trim() === clearMatchingNote) {
+    ov.note = '';
+  }
+  const hasNote = !!(ov.note || '').trim();
+  if (!ov.status && !hasNote) {
+    delete state.overrides[dateStr];
+  }
+}
+
+function getDefaultOvertimeDate() {
+  const y = state.viewYear, m = state.viewMonth;
+  const now = new Date();
+  if (now.getFullYear() === y && now.getMonth() === m) {
+    return toDateStr(y, m, now.getDate());
+  }
+  const daysCount = getDaysInMonth(y, m);
+  for (let d = 1; d <= daysCount; d++) {
+    const ds = toDateStr(y, m, d);
+    if (isScheduledWorkDay(ds)) return ds;
+  }
+  return toDateStr(y, m, 1);
+}
+
+function openOvertimeModal(editDateStr = null) {
+  const isEdit = !!editDateStr;
+  const origOv = isEdit ? (state.overrides[editDateStr] || {}) : {};
+  let dateVal = editDateStr || getDefaultOvertimeDate();
+  let hours = isEdit ? (Number(origOv.overtimeHours) || 0) : 2;
+  let rule = isEdit ? (origOv.overtimeRule || 'tk') : 'tk';
+  const origNote = isEdit ? (origOv.note || '') : '';
+  let note = origNote;
+
+  const draw = () => {
+    const dt = parseDateStr(dateVal);
+    const mCalc = calculateMonth(dt.getFullYear(), dt.getMonth());
+    const ndflRate = (Number(state.settings.ndflRate) || 13) / 100;
+    const otCalc = calcOvertimeForDay(hours, rule, mCalc.hourlyRatePreTax, ndflRate);
+    const rf = getRFDayInfo(dateVal);
+    const existingTargetOt = (dateVal !== editDateStr) ? (Number(state.overrides[dateVal]?.overtimeHours) || 0) : 0;
+
+    const head = `
+      <div class="row-between">
+        <div>
+          <h3 style="margin:0;font-size:17px;font-weight:800;">⏱️ ${isEdit ? 'Редактировать переработку' : 'Добавить переработку'}</h3>
+          <div class="text-xs text-muted">Синхронизируется с календарём</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="m-close">✕</button>
+      </div>
+    `;
+
+    const body = `
+      <div class="stack">
+        <div class="field">
+          <div class="row-between" style="margin-bottom:5px;">
+            <label style="margin:0;">Часы переработки</label>
+            <button class="help-btn" data-help="overtime">?</button>
+          </div>
+          <button id="otm-hrs-btn" class="num-field"><span>${hours}</span><span class="nf-unit">ч</span></button>
+        </div>
+
+        <div class="grid-4">
+          ${[1, 2, 3, 4].map(h => `<button type="button" data-otm-preset="${h}" class="btn btn-sm ${Number(hours) === h ? 'btn-primary' : 'btn-ghost'}" style="padding:8px 0;">+${h} ч</button>`).join('')}
+        </div>
+
+        <div>
+          <div class="text-xs font-bold text-muted" style="margin-bottom:6px;">Правило оплаты</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            ${OVERTIME_RULES.map(r => `<button type="button" data-otm-rule="${r.id}" class="btn btn-sm ${rule === r.id ? 'btn-primary' : 'btn-ghost'}" style="padding:8px 10px;">${r.label}</button>`).join('')}
+          </div>
+        </div>
+
+        <div style="padding:10px 12px;border-radius:14px;background:var(--surface-2);font-size:12px;">
+          <div class="text-muted">Ставка часа (${MONTH_NAMES[dt.getMonth()].toLowerCase()}): <strong>${formatMoney(mCalc.hourlyRatePreTax)}/ч</strong></div>
+          <div class="text-xs text-muted" style="margin-top:2px;">Расчёт: ${otCalc.formula}</div>
+          <div class="font-extrabold ${rule === 'comp' ? 'text-primary' : 'text-emerald'}" style="margin-top:4px;">
+            ${rule === 'comp' ? 'Учёт в отгул (доплата 0 ₽)' : `Доплата: +${formatMoney(otCalc.net)} на руки (${formatMoney(otCalc.preTax)} до НДФЛ)`}
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Заметка к дню (необязательно)</label>
+          <input id="otm-note" type="text" enterkeyhint="done" class="input" value="${note}" placeholder="Например, срочный релиз" />
+        </div>
+
+        <!-- Дата внизу формы -->
+        <div class="field">
+          <label>Дата переработки</label>
+          <button id="otm-date-btn" class="picker-btn"><span>${formatRuDateFull(dateVal)}</span><span>📅</span></button>
+          <div class="text-xs text-muted" style="margin-top:4px;">${rf.label}</div>
+          ${existingTargetOt > 0 ? `<div class="text-xs text-amber font-bold" style="margin-top:4px;">На ${formatRuDate(dateVal)} уже записано +${existingTargetOt} ч — при сохранении значение обновится.</div>` : ''}
+        </div>
+      </div>
+    `;
+
+    const foot = `
+      <div style="display:flex;gap:8px;">
+        <button id="otm-save" class="btn btn-primary btn-confirm" style="flex:1;">${isEdit ? 'Сохранить' : 'Добавить переработку'}</button>
+        ${isEdit ? `<button id="otm-del" class="btn btn-danger btn-confirm">Удалить</button>` : ''}
+      </div>
+    `;
+
+    showModal(head, body, foot, () => {
+      const sync = () => { const el = document.getElementById('otm-note'); if (el) note = el.value; };
+      document.getElementById('m-close').onclick = closeModal;
+      document.querySelectorAll('#modal-sheet [data-help]').forEach(b => { b.onclick = () => openHelp(b.dataset.help); });
+
+      document.getElementById('otm-hrs-btn').onclick = () => {
+        sync();
+        openNumPad({ title: 'Часы переработки', unit: 'ч', value: hours, allowDecimal: true, min: 0, max: 16, onConfirm: v => { hours = v; draw(); } });
+      };
+      document.querySelectorAll('[data-otm-preset]').forEach(b => {
+        b.onclick = () => { sync(); hours = Number(b.dataset.otmPreset); draw(); };
+      });
+      document.querySelectorAll('[data-otm-rule]').forEach(b => {
+        b.onclick = () => { sync(); rule = b.dataset.otmRule; draw(); };
+      });
+      document.getElementById('otm-date-btn').onclick = () => {
+        sync();
+        openDatePicker(dateVal, 'Дата переработки', v => {
+          dateVal = v;
+          if (!isEdit && !note.trim() && state.overrides[v]?.note) note = state.overrides[v].note;
+          draw();
+        });
+      };
+
+      const delBtn = document.getElementById('otm-del');
+      if (delBtn && isEdit) {
+        delBtn.onclick = () => {
+          clearOvertimeForDate(editDateStr);
+          saveState(); closeModal(); render(); showToast('Переработка удалена');
+        };
+      }
+
+      document.getElementById('otm-save').onclick = () => {
+        sync();
+        const h = Number(hours) || 0;
+        const cleanNote = (note || '').trim();
+
+        if (!isEdit && h <= 0) { showToast('Укажи больше 0 часов'); return; }
+
+        if (isEdit && dateVal !== editDateStr) {
+          clearOvertimeForDate(editDateStr, origNote.trim());
+        }
+
+        if (h <= 0) {
+          clearOvertimeForDate(dateVal);
+          saveState(); closeModal(); render(); showToast('Переработка удалена');
+          return;
+        }
+
+        const targetPrev = state.overrides[dateVal] || {};
+        const finalNote = cleanNote || ((isEdit && dateVal === editDateStr) ? '' : (targetPrev.note || ''));
+        state.overrides[dateVal] = {
+          ...targetPrev,
+          overtimeHours: h,
+          overtimeRule: rule,
+          note: finalNote
+        };
+
+        saveState(); closeModal(); render();
+        const savedDt = parseDateStr(dateVal);
+        const sameMonth = (savedDt.getFullYear() === state.viewYear && savedDt.getMonth() === state.viewMonth);
+        showToast(sameMonth ? 'Переработка сохранена' : `Сохранено на ${formatRuDateFull(dateVal)}`);
+      };
+    });
+  };
+  draw();
 }
 
 function openExtraPayoutModal() {
@@ -1020,8 +1545,8 @@ function openExtraPayoutModal() {
 
         <div>
           <div class="text-xs font-bold text-muted" style="margin-bottom:6px;">Периодичность</div>
-          <div class="grid-4">
-            ${[['once','Разовая'],['monthly','Ежемес.'],['quarterly','Кварт.'],['annual','Годовая']].map(([v,l]) => `<button data-epr="${v}" class="btn btn-sm ${recurrence === v ? 'btn-primary' : 'btn-ghost'}" style="padding:8px 2px;">${l}</button>`).join('')}
+          <div class="grid-2">
+            ${[['once','Разовая'],['monthly','Ежемесячная'],['quarterly','Квартальная'],['annual','Годовая']].map(([v,l]) => `<button data-epr="${v}" class="btn btn-sm ${recurrence === v ? 'btn-primary' : 'btn-ghost'}" style="padding:10px 8px;font-size:12.5px;">${l}</button>`).join('')}
           </div>
         </div>
 
@@ -1059,7 +1584,7 @@ function openExtraPayoutModal() {
 
         ${category === 'bonus' ? `
           <div class="switch-row" id="ep-prorate">
-            <span class="title-left text-xs font-bold">Уменьшать при БС, отпуске и больничном <button class="help-btn" data-help="bonus_prorate">?</button></span>
+            <span class="switch-label-wrap text-xs font-bold"><span>Уменьшать при отпуске, больничном и днях за свой счёт</span><button class="help-btn" data-help="bonus_prorate">?</button></span>
             <div class="switch ${prorateByAbsence ? 'on' : ''}"></div>
           </div>
         ` : ''}
@@ -1070,7 +1595,7 @@ function openExtraPayoutModal() {
         <div class="field"><label>Дата выплаты</label><button id="ep-date-btn" class="picker-btn"><span>${formatRuDateFull(dateVal)}</span><span>📅</span></button></div>
       </div>
     `;
-    const foot = `<button id="ep-save" class="btn btn-primary btn-full">Добавить выплату</button>`;
+    const foot = `<button id="ep-save" class="btn btn-primary btn-full btn-confirm">Добавить выплату</button>`;
 
     showModal(head, body, foot, () => {
       const sync = () => { comment = document.getElementById('ep-com').value; };
@@ -1143,9 +1668,7 @@ function openPayoutDateOverrideModal(kind) {
 // 12. ВКЛАДКА 3: УЧЁТ (ИТОГИ МЕСЯЦА СЮДА + ВЫДЕЛЕННОЕ ОКНО КОМАНДИРОВКИ)
 // =========================================================================
 function renderTrackingTab() {
-  const { viewYear: y, viewMonth: m, moneyDisplayMode: mode } = state;
-  const calc = calculateMonth(y, m);
-  const isNet = mode === 'net';
+  const animClass = swipeAnim; swipeAnim = '';
   const comp = getCompStats();
   const trips = getTripsLog();
 
@@ -1165,43 +1688,7 @@ function renderTrackingTab() {
   const totalAllowance = trips.reduce((s, t) => s + t.allowance, 0);
 
   return `
-    ${renderMonthBar()}
-
-    <!-- Перенесённый из Календаря блок «Итоги месяца» -->
-    <div class="card stack" style="gap:10px;">
-      <div class="row-between">
-        <span class="card-title" style="margin:0;">Итоги • ${MONTH_NAMES[m]} ${y}</span>
-        <div class="segmented" style="width:166px;padding:3px;">
-          <button class="seg-btn ${isNet ? 'active' : ''}" data-money-mode="net" style="padding:4px 6px;font-size:11px;">На руки</button>
-          <button class="seg-btn ${!isNet ? 'active' : ''}" data-money-mode="pretax" style="padding:4px 6px;font-size:11px;">До НДФЛ</button>
-        </div>
-      </div>
-
-      <div class="grid-2">
-        <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;">
-          <span class="text-xs text-muted">Итого (${isNet ? 'на руки' : 'до НДФЛ'})</span>
-          <span class="font-extrabold text-emerald" style="font-size:19px;">${formatMoney(isNet ? calc.totalNet : calc.totalPreTax)}</span>
-        </div>
-        <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;">
-          <div class="row-between" style="width:100%;">
-            <span class="text-xs text-muted">Часы / Норма</span>
-            <button class="help-btn" data-help="hours_norm">?</button>
-          </div>
-          <span class="font-extrabold" style="font-size:17px;">${hoursToCleanStr(calc.workedHours)} / ${calc.rfNormHours}ч</span>
-        </div>
-      </div>
-
-      <div class="grid-2">
-        <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;padding:9px 11px;">
-          <span class="text-xs text-muted">Аванс (${formatRuDate(calc.advanceDate.actualStr)})</span>
-          <span class="font-extrabold text-primary">${formatMoney(isNet ? calc.advanceNet : calc.advancePreTax)}</span>
-        </div>
-        <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;padding:9px 11px;">
-          <span class="text-xs text-muted">ЗП (${formatRuDate(calc.salaryDate.actualStr)})</span>
-          <span class="font-extrabold text-emerald">${formatMoney(isNet ? calc.salaryNet : calc.salaryPreTax)}</span>
-        </div>
-      </div>
-    </div>
+    ${renderMonthBar(animClass)}
 
     <!-- Копилка отгулов -->
     <div class="card stack">
@@ -1249,11 +1736,26 @@ function renderTrackingTab() {
         </div>
         <button id="btn-quick-trip" class="btn btn-soft btn-sm">+ Добавить поездку</button>
       </div>
-      ${trips.length ? trips.map(t => `
-        <div class="list-item" style="flex-direction:column;align-items:stretch;gap:4px;">
-          <div class="row-between"><span class="font-bold">${state.emojis.trip} ${t.city}</span><span class="text-xs font-bold text-primary">${t.days.length} дн.</span></div>
-          <div class="row-between text-xs text-muted"><span>${formatRuDate(t.startDate)} — ${formatRuDate(t.endDate)}</span><span class="font-bold text-emerald">Суточные: ${formatMoney(t.allowance)}</span></div>
-        </div>
+      ${trips.length ? trips.map((t, idx) => `
+        <button type="button" data-edit-trip="${idx}" class="list-item trip-card-btn" style="flex-direction:column;align-items:stretch;gap:5px;">
+          <div class="row-between">
+            <span class="font-bold" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${state.emojis.trip} ${t.city}</span>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              <span class="text-xs font-bold text-primary">${t.days.length} дн.</span>
+              <span style="color:var(--text-soft);font-size:15px;font-weight:700;">›</span>
+            </div>
+          </div>
+          <div class="row-between text-xs text-muted" style="flex-wrap:wrap;gap:4px;">
+            <span>${formatRuDate(t.startDate)} — ${formatRuDate(t.endDate)}</span>
+            <span class="font-bold text-emerald">Суточные: ${formatMoney(t.allowance)}</span>
+          </div>
+          ${t.weekendBadge ? `
+            <div class="row-between" style="margin-top:1px;">
+              <span class="trip-wknd-badge ${t.hasPaidWeekend ? 'paid' : 'rest'}">${t.weekendBadge}</span>
+              <span class="text-xs text-muted">Нажми, чтобы изменить</span>
+            </div>
+          ` : ''}
+        </button>
       `).join('') : `<div class="text-xs text-muted" style="text-align:center;">Командировок пока нет.</div>`}
     </div>
 
@@ -1270,21 +1772,81 @@ function renderTrackingTab() {
   `;
 }
 
-// Выделенное окно «✈️ Новая командировка» (только поля командировки, даты внизу!)
-function openTripOnlyModal() {
-  let city = '', allowance = state.settings.tripDailyAllowance || 700;
-  let weekendPay = 'standard'; // 'standard' | '2x'
-  let d1Val = toDateStr(state.viewYear, state.viewMonth, 10);
-  let d2Val = toDateStr(state.viewYear, state.viewMonth, 12);
+const TRIP_WEEKEND_MODES = [
+  { id: 'standard', label: 'Отдых (только суточные)' },
+  { id: '2x', label: 'Работа/дорога (2× оплата)' },
+  { id: '1x_comp', label: 'Работа/дорога (1× + отгул)' }
+];
+
+function getTripRangeOffDays(d1Str, d2Str) {
+  const sD = parseDateStr(d1Str), eD = parseDateStr(d2Str);
+  const from = sD <= eD ? sD : eD, to = sD <= eD ? eD : sD;
+  const res = [];
+  let cur = new Date(from), guard = 0;
+  while (cur <= to && guard < 62) {
+    const ds = toDateStr(cur.getFullYear(), cur.getMonth(), cur.getDate());
+    if (!isScheduledWorkDay(ds)) res.push(ds);
+    cur.setDate(cur.getDate() + 1);
+    guard++;
+  }
+  return res;
+}
+
+function clearTripFromDate(dateStr) {
+  syncCompOffForTripWeekend(dateStr, false);
+  const ov = state.overrides[dateStr];
+  if (!ov || ov.status !== 'trip') return;
+  delete ov.status;
+  delete ov.tripCity;
+  delete ov.tripAllowance;
+  delete ov.tripWeekendPay;
+  delete ov.tripWeekendHours;
+  const hasOt = (Number(ov.overtimeHours) || 0) > 0;
+  const hasNote = !!(ov.note || '').trim();
+  if (!hasOt && !hasNote) delete state.overrides[dateStr];
+}
+
+// Выделенное окно «✈️ Новая / Редактировать командировку» (даты всегда внизу!)
+function openTripOnlyModal(editTrip = null) {
+  const isEdit = !!editTrip;
+  const stdH = getStdShiftHours();
+  let city = isEdit ? editTrip.city : '';
+  let allowance = isEdit ? (Number(editTrip.dailyAllowance ?? state.settings.tripDailyAllowance) || 0) : (state.settings.tripDailyAllowance || 700);
+  let d1Val = isEdit ? editTrip.startDate : toDateStr(state.viewYear, state.viewMonth, 10);
+  let d2Val = isEdit ? editTrip.endDate : toDateStr(state.viewYear, state.viewMonth, 12);
+
+  // Определяем, были ли выходные настроены по-разному в Календаре
+  const origWknds = isEdit ? (editTrip.weekendDays || []) : [];
+  const origPaySet = new Set(origWknds.map(w => w.pay));
+  const origHrsSet = new Set(origWknds.filter(w => w.pay !== 'standard').map(w => w.hours));
+  const hasMixedOrig = isEdit && origWknds.length > 1 && (origPaySet.size > 1 || origHrsSet.size > 1);
+
+  let weekendPay = hasMixedOrig ? 'keep' : (origWknds.length ? origWknds[0].pay : 'standard'); // 'keep' | 'standard' | '2x' | '1x_comp'
+  let weekendHours = origWknds.find(w => w.pay !== 'standard')?.hours || stdH;
 
   const draw = () => {
     const d1 = parseDateStr(d1Val), d2 = parseDateStr(d2Val);
     const days = Math.max(1, Math.round(Math.abs(d2 - d1) / 86400000) + 1);
     const totalAllow = days * allowance;
     const taxableAbove700 = Math.max(0, allowance - 700) * days;
+    const offDays = getTripRangeOffDays(d1Val, d2Val);
+    const refDt = d1 <= d2 ? d1 : d2;
+    const mCalc = calculateMonth(refDt.getFullYear(), refDt.getMonth());
+    const ndflRate = (Number(state.settings.ndflRate) || 13) / 100;
+    const wkMult = weekendPay === '1x_comp' ? 1 : (weekendPay === '2x' ? 2 : 0);
+    const oneDayPayPre = wkMult > 0 ? (Number(weekendHours) || stdH) * mCalc.hourlyRatePreTax * wkMult : 0;
+    const oneDayPayNet = oneDayPayPre * (1 - ndflRate);
+
+    const mixedSummaryHtml = hasMixedOrig ? offDays.map(ds => {
+      const ov = state.overrides[ds] || {};
+      const p = ov.status === 'trip' ? (ov.tripWeekendPay || 'standard') : 'standard';
+      const h = Number(ov.tripWeekendHours) > 0 ? Number(ov.tripWeekendHours) : stdH;
+      const lbl = p === '2x' ? `2× (${h} ч)` : (p === '1x_comp' ? `1× + отгул (${h} ч)` : 'Отдых');
+      return `${formatRuDate(ds)}: <strong>${lbl}</strong>`;
+    }).join(' • ') : '';
 
     showModal(
-      `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">✈️ Новая командировка</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`,
+      `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">✈️ ${isEdit ? 'Редактировать командировку' : 'Новая командировка'}</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`,
       `<div class="stack">
          <div class="field"><label>Город / цель поездки</label><input id="tr-city" type="text" enterkeyhint="done" class="input" value="${city}" placeholder="Например, Санкт-Петербург" /></div>
          <div class="field"><label>Суточные в день</label><button id="tr-allow-btn" class="num-field"><span>${allowance.toLocaleString('ru-RU')}</span><span class="nf-unit">₽/день</span></button></div>
@@ -1292,40 +1854,226 @@ function openTripOnlyModal() {
            Итого суточные за ${days} дн.: <strong class="text-emerald">${formatMoney(totalAllow)}</strong>
            ${taxableAbove700 > 0 ? `<br/>Сверх 700 ₽/день (${formatMoney(taxableAbove700)}) облагается НДФЛ ${state.settings.ndflRate}%.` : '<br/>До 700 ₽/день НДФЛ не облагается.'}
          </div>
-         <div>
-           <div class="text-xs font-bold text-muted" style="margin-bottom:6px;">Выходные дни в командировке</div>
-           <div class="segmented">
-             <button class="seg-btn ${weekendPay === 'standard' ? 'active' : ''}" data-trwp="standard">Только суточные</button>
-             <button class="seg-btn ${weekendPay === '2x' ? 'active' : ''}" data-trwp="2x">Работа (2× оплата)</button>
+         ${offDays.length > 0 ? `
+           <div class="stack" style="padding:11px;border-radius:16px;background:var(--surface-2);gap:8px;">
+             <div class="row-between">
+               <span class="text-xs font-bold text-muted">Выходные/праздники в поездке (${offDays.length} дн.)</span>
+               <button class="help-btn" data-help="business_trip">?</button>
+             </div>
+             <div class="text-xs text-muted">${offDays.map(formatRuDate).join(', ')}</div>
+             <div class="trip-opt-list">
+               ${hasMixedOrig ? `
+                 <button type="button" class="btn trip-opt-btn ${weekendPay === 'keep' ? 'active' : ''}" data-trwp="keep">
+                   <span>Разные настройки по дням (сохранить)</span>
+                   <span>${weekendPay === 'keep' ? '✓' : ''}</span>
+                 </button>
+               ` : ''}
+               ${TRIP_WEEKEND_MODES.map(m => `
+                 <button type="button" class="btn trip-opt-btn ${weekendPay === m.id ? 'active' : ''}" data-trwp="${m.id}">
+                   <span>${m.label}</span>
+                   <span>${weekendPay === m.id ? '✓' : ''}</span>
+                 </button>
+               `).join('')}
+             </div>
+             ${weekendPay === 'keep' && mixedSummaryHtml ? `
+               <div class="text-xs text-muted" style="padding:7px 9px;border-radius:10px;background:var(--surface);border:1px solid var(--border);">${mixedSummaryHtml}</div>
+             ` : ''}
+             ${(weekendPay === '2x' || weekendPay === '1x_comp') ? `
+               <div class="field">
+                 <label>Часов работы / дороги в выходной</label>
+                 <button id="tr-whrs-btn" class="num-field" style="background:var(--surface);"><span>${weekendHours}</span><span class="nf-unit">ч</span></button>
+               </div>
+               <div class="text-xs" style="padding:8px 10px;border-radius:12px;background:var(--surface);border:1px solid var(--border);">
+                 За 1 выходной: <strong class="text-emerald">+${formatMoney(oneDayPayNet)} на руки</strong> (${formatMoney(oneDayPayPre)} до НДФЛ)${weekendPay === '1x_comp' ? ` • <strong class="text-primary">+${offDays.length} отгул${offDays.length === 1 ? '' : (offDays.length < 5 ? 'а' : 'ов')} в копилку</strong>` : ''}
+               </div>
+             ` : ''}
+             <div class="text-xs text-muted">Каждый выходной день можно также настроить отдельно в Календаре.</div>
            </div>
-         </div>
+         ` : ''}
          <div class="grid-2">
            <div class="field"><label>С даты</label><button id="tr-d1" class="picker-btn"><span>${formatRuDate(d1Val)}</span><span>📅</span></button></div>
            <div class="field"><label>По дату</label><button id="tr-d2" class="picker-btn"><span>${formatRuDate(d2Val)}</span><span>📅</span></button></div>
          </div>
        </div>`,
-      `<button id="tr-save" class="btn btn-primary btn-full">Сохранить командировку</button>`,
+      `<div style="display:flex;gap:8px;">
+         <button id="tr-save" class="btn btn-primary btn-confirm" style="flex:1;">${isEdit ? 'Сохранить изменения' : 'Сохранить командировку'}</button>
+         ${isEdit ? `<button id="tr-del" class="btn btn-danger btn-confirm">Удалить</button>` : ''}
+       </div>`,
       () => {
         const sync = () => { city = document.getElementById('tr-city').value; };
         document.getElementById('m-close').onclick = closeModal;
+        document.querySelectorAll('#modal-sheet [data-help]').forEach(b => { b.onclick = () => openHelp(b.dataset.help); });
         document.getElementById('tr-allow-btn').onclick = () => { sync(); openNumPad({ title: 'Суточные', unit: '₽/день', value: allowance, onConfirm: v => { allowance = v; draw(); } }); };
+        const wHrsBtn = document.getElementById('tr-whrs-btn');
+        if (wHrsBtn) wHrsBtn.onclick = () => { sync(); openNumPad({ title: 'Часов работы / дороги', unit: 'ч', value: weekendHours, allowDecimal: true, min: 0.5, max: 24, onConfirm: v => { weekendHours = v > 0 ? v : stdH; draw(); } }); };
         document.querySelectorAll('[data-trwp]').forEach(b => { b.onclick = () => { sync(); weekendPay = b.dataset.trwp; draw(); }; });
         document.getElementById('tr-d1').onclick = () => { sync(); openDatePicker(d1Val, 'Начало командировки', v => { d1Val = v; if (d2Val < v) d2Val = v; draw(); }); };
         document.getElementById('tr-d2').onclick = () => { sync(); openDatePicker(d2Val, 'Конец командировки', v => { d2Val = v; draw(); }); };
+
+        const delBtn = document.getElementById('tr-del');
+        if (delBtn && isEdit) {
+          delBtn.onclick = () => {
+            editTrip.days.forEach(ds => clearTripFromDate(ds));
+            saveState(); closeModal(); render(); showToast('Командировка удалена');
+          };
+        }
+
         document.getElementById('tr-save').onclick = () => {
           sync();
+          const cleanCity = city.trim() || 'Командировка';
           const sD = parseDateStr(d1Val), eD = parseDateStr(d2Val);
           const from = sD <= eD ? sD : eD, to = sD <= eD ? eD : sD;
+          const newDates = new Set();
           let cur = new Date(from), cnt = 0;
+
           while (cur <= to && cnt < 62) {
             const ds = toDateStr(cur.getFullYear(), cur.getMonth(), cur.getDate());
-            state.overrides[ds] = { status: 'trip', tripCity: city.trim() || 'Командировка', tripAllowance: allowance, tripWeekendPay: weekendPay };
+            newDates.add(ds);
+            const prevOv = state.overrides[ds] || {};
+            if (prevOv.status === 'comp') releaseCompOffFromDate(ds);
+            if (prevOv.status === 'weekend_work' && prevOv.weekendPayMode === '1x_comp') syncCompOffForWeekendWork(ds, false);
+
+            const entry = {
+              status: 'trip',
+              tripCity: cleanCity,
+              tripAllowance: allowance
+            };
+            if (Number(prevOv.overtimeHours) > 0) {
+              entry.overtimeHours = prevOv.overtimeHours;
+              entry.overtimeRule = prevOv.overtimeRule || 'tk';
+            }
+            if ((prevOv.note || '').trim()) entry.note = prevOv.note;
+
+            if (!isScheduledWorkDay(ds)) {
+              const dayPay = weekendPay === 'keep'
+                ? (prevOv.status === 'trip' ? (prevOv.tripWeekendPay || 'standard') : 'standard')
+                : weekendPay;
+              const dayHrs = weekendPay === 'keep'
+                ? (Number(prevOv.tripWeekendHours) > 0 ? Number(prevOv.tripWeekendHours) : stdH)
+                : (Number(weekendHours) > 0 ? Number(weekendHours) : stdH);
+              entry.tripWeekendPay = dayPay;
+              if (dayPay === '2x' || dayPay === '1x_comp') entry.tripWeekendHours = dayHrs;
+              syncCompOffForTripWeekend(ds, dayPay === '1x_comp', cleanCity, entry.note || '');
+            } else {
+              syncCompOffForTripWeekend(ds, false);
+            }
+
+            state.overrides[ds] = entry;
             cur.setDate(cur.getDate() + 1); cnt++;
           }
-          saveState(); closeModal(); render(); showToast(`Командировка сохранена (${cnt} дн.)`);
+
+          if (isEdit) {
+            editTrip.days.forEach(oldDs => {
+              if (!newDates.has(oldDs)) clearTripFromDate(oldDs);
+            });
+          }
+
+          saveState(); closeModal(); render();
+          showToast(isEdit ? `Командировка обновлена (${cnt} дн.)` : `Командировка сохранена (${cnt} дн.)`);
         };
       }
     );
+  };
+  draw();
+}
+
+
+const SHIFT_TPL_EMOJIS = ['🌅', '🌆', '⏱️', '💼', '🕒', '⚡', '🌙', '☀️', '🛠️', '📋'];
+
+function getTemplateMetaText(t) {
+  const lunch = Number(t.lunch) || 0;
+  const netMins = Math.max(15, getShiftSpanMins(t.start, t.end) - lunch);
+  const parts = [
+    `${t.start}–${t.end} (${minsToCleanStr(netMins)})`,
+    lunch > 0 ? `обед ${lunch} мин` : 'без обеда',
+    t.payMode === 'full' ? 'без вычета' : 'пересчёт по часам'
+  ];
+  return parts.join(' • ');
+}
+
+function openShiftTemplateModal(editTpl = null) {
+  let name = editTpl ? editTpl.name : '';
+  let start = editTpl ? editTpl.start : '08:00';
+  let end = editTpl ? editTpl.end : '12:00';
+  let lunch = editTpl ? (Number(editTpl.lunch) || 0) : 0;
+  let payMode = editTpl ? (editTpl.payMode || 'prorate') : 'prorate';
+  let emoji = editTpl ? (editTpl.emoji || '⏱️') : '⏱️';
+  let color = editTpl ? (editTpl.color || state.colors.custom_shift) : state.colors.custom_shift;
+
+  const draw = () => {
+    const netMins = Math.max(15, getShiftSpanMins(start, end) - lunch);
+    const head = `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">${emoji} ${editTpl ? 'Редактировать шаблон' : 'Новый шаблон смены'}</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`;
+    const body = `
+      <div class="stack">
+        <div class="field"><label>Название шаблона</label><input id="tpl-name" type="text" enterkeyhint="done" class="input" value="${name}" placeholder="Например, Полдня (утро)" /></div>
+        <div>
+          <div class="text-xs font-bold text-muted" style="margin-bottom:5px;">Смайлик</div>
+          <div class="tpl-emo-row">
+            ${SHIFT_TPL_EMOJIS.map(e => `<button type="button" class="emoji-chip ${emoji === e ? 'active' : ''}" data-tpl-emo="${e}">${e}</button>`).join('')}
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="field"><label>С</label><button id="tpl-st" class="picker-btn"><span>${start}</span><span>🕒</span></button></div>
+          <div class="field"><label>До</label><button id="tpl-en" class="picker-btn"><span>${end}</span><span>🕒</span></button></div>
+          <div class="field"><label>Обед</label><button id="tpl-lu" class="num-field"><span>${lunch}</span><span class="nf-unit">мин</span></button></div>
+        </div>
+        <div class="list-item" style="padding:9px 12px;">
+          <span class="text-xs text-muted">Чистая длительность</span>
+          <span class="text-sm font-extrabold text-primary">${minsToSpacedStr(netMins)}</span>
+        </div>
+        <div>
+          <div class="row-between" style="margin-bottom:6px;"><span class="text-xs font-bold text-muted">Влияние на ЗП</span><button class="help-btn" data-help="custom_shift">?</button></div>
+          <div class="segmented">
+            <button class="seg-btn ${payMode === 'prorate' ? 'active' : ''}" data-tpl-pm="prorate">Пересчитать по часам</button>
+            <button class="seg-btn ${payMode === 'full' ? 'active' : ''}" data-tpl-pm="full">Без вычета</button>
+          </div>
+        </div>
+      </div>
+    `;
+    const foot = `
+      <div style="display:flex;gap:8px;">
+        <button id="tpl-save" class="btn btn-primary btn-confirm" style="flex:1;">Сохранить</button>
+        ${editTpl ? `<button id="tpl-del" class="btn btn-danger btn-confirm">Удалить</button>` : ''}
+      </div>
+    `;
+
+    showModal(head, body, foot, () => {
+      const sync = () => { const el = document.getElementById('tpl-name'); if (el) name = el.value; };
+      document.getElementById('m-close').onclick = closeModal;
+      document.querySelectorAll('#modal-sheet [data-help]').forEach(b => { b.onclick = () => openHelp(b.dataset.help); });
+      document.querySelectorAll('[data-tpl-emo]').forEach(b => { b.onclick = () => { sync(); emoji = b.dataset.tplEmo; draw(); }; });
+      document.querySelectorAll('[data-tpl-pm]').forEach(b => { b.onclick = () => { sync(); payMode = b.dataset.tplPm; draw(); }; });
+      document.getElementById('tpl-st').onclick = () => { sync(); openTimePicker(start, 'Начало смены', v => { start = v; draw(); }); };
+      document.getElementById('tpl-en').onclick = () => { sync(); openTimePicker(end, 'Конец смены', v => { end = v; draw(); }); };
+      document.getElementById('tpl-lu').onclick = () => { sync(); openNumPad({ title: 'Обед', unit: 'мин', value: lunch, max: 240, onConfirm: v => { lunch = v; draw(); } }); };
+
+      const delBtn = document.getElementById('tpl-del');
+      if (delBtn && editTpl) {
+        delBtn.onclick = () => {
+          state.shiftTemplates = state.shiftTemplates.filter(x => x.id !== editTpl.id);
+          saveState(); closeModal(); render(); showToast('Шаблон удалён');
+        };
+      }
+
+      document.getElementById('tpl-save').onclick = () => {
+        sync();
+        const cleanName = name.trim() || 'Своя смена';
+        if (editTpl) {
+          editTpl.name = cleanName;
+          editTpl.start = start;
+          editTpl.end = end;
+          editTpl.lunch = lunch;
+          editTpl.payMode = payMode;
+          editTpl.emoji = emoji;
+          editTpl.color = color;
+        } else {
+          state.shiftTemplates.push({
+            id: 'tpl_' + Date.now(), name: cleanName, start, end, lunch, color, emoji, payMode
+          });
+        }
+        saveState(); closeModal(); render(); showToast(editTpl ? 'Шаблон обновлён' : 'Шаблон добавлен');
+      };
+    });
   };
   draw();
 }
@@ -1343,8 +2091,11 @@ function openDayModal(dateStr, isPeriod = false) {
 
   let selStatus = isPeriod ? 'vacation' : (ov.status || 'default');
   let d1Val = dateStr, d2Val = dateStr;
+  const stdH = getStdShiftHours();
   let tripCity = ov.tripCity || '', tripAllowance = ov.tripAllowance ?? state.settings.tripDailyAllowance;
-  let weekendHours = ov.weekendHours || Math.round(planInfo.netHours * 100) / 100;
+  let tripWeekendPay = ov.tripWeekendPay || 'standard';
+  let tripWeekendHours = Number(ov.tripWeekendHours) > 0 ? Number(ov.tripWeekendHours) : stdH;
+  let weekendHours = ov.weekendHours || stdH;
   let weekendPayMode = ov.weekendPayMode || '2x';
   let overtimeHours = Number(ov.overtimeHours) || 0, overtimeRule = ov.overtimeRule || 'tk';
   let note = ov.note || '';
@@ -1353,6 +2104,7 @@ function openDayModal(dateStr, isPeriod = false) {
   let csStart = ov.customStart || '08:00', csEnd = ov.customEnd || '12:00', csLunch = Number(ov.customLunch) || 0;
   let csPayMode = ov.customPayMode || 'prorate'; // 'prorate' | 'full'
   let csColor = ov.customColor || state.colors.custom_shift, csEmoji = ov.customEmoji || state.emojis.custom_shift;
+  let editingTplId = null;
 
   const existingComp = state.compOffs.find(c => c.usedDate === dateStr);
   if (existingComp && !note) note = existingComp.reason;
@@ -1376,7 +2128,7 @@ function openDayModal(dateStr, isPeriod = false) {
       { v: 'unpaid', l: 'За свой счёт', col: c.unpaid, emo: em.unpaid },
       { v: 'vacation', l: 'Отпуск', col: c.vacation, emo: em.vacation },
       { v: 'sick', l: 'Больничный', col: c.sick, emo: em.sick },
-      { v: 'weekend_work', l: 'Выход в вых.', col: c.weekend_work, emo: em.weekend_work }
+      { v: 'weekend_work', l: 'Выход в выходной', col: c.weekend_work, emo: em.weekend_work }
     ];
 
     const head = `
@@ -1397,21 +2149,46 @@ function openDayModal(dateStr, isPeriod = false) {
             const style = active
               ? `background:${b.col};color:#fff;border:1.5px solid ${b.col};`
               : `background:${hexToRgba(b.col, 0.14)};color:${b.col};border:1.5px solid ${hexToRgba(b.col, 0.36)};`;
-            return `<button data-ms="${b.v}" class="btn btn-sm" style="justify-content:flex-start;padding:9px 10px;font-size:12px;${style}">${b.emo} ${b.l}</button>`;
+            return `<button data-ms="${b.v}" class="btn btn-sm day-type-btn" style="${style}">${b.emo} ${b.l}</button>`;
           }).join('')}
         </div>
 
         ${selStatus === 'custom_shift' ? `
           <div class="stack" style="padding:11px;border-radius:16px;background:var(--surface-2);">
-            <div class="text-xs font-bold text-muted">Готовые варианты смен</div>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;">
-              ${state.shiftTemplates.map(t => `<button data-tpl="${t.id}" class="btn btn-soft btn-sm">${t.emoji} ${t.name}</button>`).join('')}
-            </div>
+            <div class="text-xs font-bold text-muted">Шаблоны смен</div>
+            ${state.shiftTemplates.length ? `
+              <div class="stack" style="gap:6px;">
+                ${state.shiftTemplates.map(t => {
+                  const isEditing = editingTplId === t.id;
+                  const isSelected = !editingTplId && csName === t.name && csStart === t.start && csEnd === t.end && csLunch === (Number(t.lunch) || 0) && csPayMode === (t.payMode || 'prorate');
+                  return `
+                    <div class="tpl-item ${isEditing ? 'is-editing' : (isSelected ? 'is-selected' : '')}">
+                      <button type="button" class="tpl-main" data-tpl="${t.id}">
+                        <div class="tpl-title"><span>${t.emoji}</span><span>${t.name}</span></div>
+                        <div class="tpl-meta">${getTemplateMetaText(t)}</div>
+                      </button>
+                      <div class="tpl-actions">
+                        <button type="button" class="btn btn-soft btn-sm" data-edit-tpl-inline="${t.id}" title="Редактировать шаблон">✎</button>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            ` : `<div class="text-xs text-muted">Шаблонов пока нет — настрой смену ниже и сохрани как шаблон.</div>`}
+            ${editingTplId ? `
+              <div class="tpl-edit-banner">
+                <span>✎ Редактирование шаблона</span>
+                <button type="button" id="cs-cancel-edit-tpl" class="btn btn-ghost btn-sm" style="padding:4px 8px;background:var(--surface);">Отмена</button>
+              </div>
+              <div class="tpl-emo-row">
+                ${SHIFT_TPL_EMOJIS.map(e => `<button type="button" class="emoji-chip ${csEmoji === e ? 'active' : ''}" data-cs-emo="${e}">${e}</button>`).join('')}
+              </div>
+            ` : ''}
             <div class="field"><label>Название в календаре</label><input id="cs-name" type="text" enterkeyhint="done" class="input" value="${csName}" style="background:var(--surface);" /></div>
             <div class="grid-3">
               <div class="field"><label>С</label><button id="cs-st" class="picker-btn" style="background:var(--surface);"><span>${csStart}</span><span>🕒</span></button></div>
               <div class="field"><label>До</label><button id="cs-en" class="picker-btn" style="background:var(--surface);"><span>${csEnd}</span><span>🕒</span></button></div>
-              <div class="field"><label>Обед</label><button id="cs-lu" class="num-field" style="background:var(--surface);"><span>${csLunch}</span><span class="nf-unit">м</span></button></div>
+              <div class="field"><label>Обед</label><button id="cs-lu" class="num-field" style="background:var(--surface);"><span>${csLunch}</span><span class="nf-unit">мин</span></button></div>
             </div>
             <div>
               <div class="row-between" style="margin-bottom:6px;"><span class="text-xs font-bold text-muted">Влияние на ЗП</span><button class="help-btn" data-help="custom_shift">?</button></div>
@@ -1423,7 +2200,14 @@ function openDayModal(dateStr, isPeriod = false) {
             <div class="text-xs" style="padding:8px 10px;border-radius:12px;background:var(--surface);border:1px solid var(--border);">
               <strong>${minsToSpacedStr(csNetMins)}</strong> из ${minsToSpacedStr(planInfo.netMins)} • Пересчёт: <strong class="${csDiffPreTax < 0 ? 'text-amber' : 'text-emerald'}">${csDiffPreTax > 0 ? '+' : ''}${formatMoney(csDiffPreTax)}</strong> до НДФЛ
             </div>
-            <button id="cs-save-tpl" class="btn btn-ghost btn-sm" style="background:var(--surface);">+ Сохранить как свой шаблон</button>
+            ${editingTplId ? `
+              <div style="display:flex;gap:6px;">
+                <button type="button" id="cs-update-tpl" class="btn btn-primary btn-sm" style="flex:1;padding:9px 10px;">Сохранить изменения шаблона</button>
+                <button type="button" id="cs-del-tpl-inline" class="btn btn-danger btn-sm" style="padding:9px 12px;">✕</button>
+              </div>
+            ` : `
+              <button type="button" id="cs-save-tpl" class="btn btn-ghost btn-sm" style="background:var(--surface);padding:9px 10px;">+ Сохранить как свой шаблон</button>
+            `}
           </div>
         ` : ''}
 
@@ -1441,12 +2225,43 @@ function openDayModal(dateStr, isPeriod = false) {
           </div>
         ` : ''}
 
-        ${selStatus === 'trip' ? `
-          <div class="stack" style="padding:11px;border-radius:16px;background:var(--surface-2);">
-            <div class="field"><label>Город / цель поездки</label><input id="m-tcity" type="text" enterkeyhint="done" class="input" value="${tripCity}" placeholder="Например, Казань" style="background:var(--surface);" /></div>
-            <div class="field"><label>Суточные</label><button id="m-tallow-btn" class="num-field" style="background:var(--surface);"><span>${tripAllowance}</span><span class="nf-unit">₽/день</span></button></div>
-          </div>
-        ` : ''}
+        ${selStatus === 'trip' ? (() => {
+          const tripOffDays = getTripRangeOffDays(d1Val || dateStr, d2Val || dateStr);
+          const tWkMult = tripWeekendPay === '1x_comp' ? 1 : (tripWeekendPay === '2x' ? 2 : 0);
+          const tWkPayPre = tWkMult > 0 ? (Number(tripWeekendHours) || stdH) * mCalc.hourlyRatePreTax * tWkMult : 0;
+          const tWkPayNet = tWkPayPre * (1 - ndflRate);
+          return `
+            <div class="stack" style="padding:11px;border-radius:16px;background:var(--surface-2);">
+              <div class="field"><label>Город / цель поездки</label><input id="m-tcity" type="text" enterkeyhint="done" class="input" value="${tripCity}" placeholder="Например, Казань" style="background:var(--surface);" /></div>
+              <div class="field"><label>Суточные</label><button id="m-tallow-btn" class="num-field" style="background:var(--surface);"><span>${tripAllowance}</span><span class="nf-unit">₽/день</span></button></div>
+              ${tripOffDays.length > 0 ? `
+                <div class="stack" style="gap:7px;padding-top:4px;border-top:1px solid var(--border);">
+                  <div class="row-between">
+                    <span class="text-xs font-bold text-muted">${tripOffDays.length === 1 && d1Val === d2Val ? 'Оплата выходного в командировке' : `Выходные в периоде (${tripOffDays.length} дн.)`}</span>
+                    <button class="help-btn" data-help="business_trip">?</button>
+                  </div>
+                  <div class="trip-opt-list">
+                    ${TRIP_WEEKEND_MODES.map(m => `
+                      <button type="button" class="btn trip-opt-btn ${tripWeekendPay === m.id ? 'active' : ''}" data-mtwp="${m.id}">
+                        <span>${m.label}</span>
+                        <span>${tripWeekendPay === m.id ? '✓' : ''}</span>
+                      </button>
+                    `).join('')}
+                  </div>
+                  ${(tripWeekendPay === '2x' || tripWeekendPay === '1x_comp') ? `
+                    <div class="field">
+                      <label>Часов работы / дороги</label>
+                      <button id="m-twhrs-btn" class="num-field" style="background:var(--surface);"><span>${tripWeekendHours}</span><span class="nf-unit">ч</span></button>
+                    </div>
+                    <div class="text-xs" style="padding:7px 9px;border-radius:11px;background:var(--surface);border:1px solid var(--border);">
+                      Доплата за выходной: <strong class="text-emerald">+${formatMoney(tWkPayNet)} на руки</strong>${tripWeekendPay === '1x_comp' ? ' • <strong class="text-primary">+ отгул в копилку</strong>' : ''}
+                    </div>
+                  ` : ''}
+                </div>
+              ` : ''}
+            </div>
+          `;
+        })() : ''}
 
         ${selStatus === 'weekend_work' ? `
           <div class="stack" style="padding:11px;border-radius:16px;background:var(--surface-2);">
@@ -1487,8 +2302,8 @@ function openDayModal(dateStr, isPeriod = false) {
 
     const foot = `
       <div style="display:flex;gap:8px;">
-        <button id="m-save" class="btn btn-primary" style="flex:1;">Сохранить</button>
-        ${(!isPeriod && state.overrides[dateStr]) ? `<button id="m-clear" class="btn btn-danger">Сброс</button>` : ''}
+        <button id="m-save" class="btn btn-primary btn-confirm" style="flex:1;">Сохранить</button>
+        ${(!isPeriod && state.overrides[dateStr]) ? `<button id="m-clear" class="btn btn-danger btn-confirm">Сброс</button>` : ''}
       </div>
     `;
 
@@ -1514,9 +2329,38 @@ function openDayModal(dateStr, isPeriod = false) {
       document.querySelectorAll('[data-tpl]').forEach(b => {
         b.onclick = () => {
           const t = state.shiftTemplates.find(x => x.id === b.dataset.tpl);
-          if (t) { csName = t.name; csStart = t.start; csEnd = t.end; csLunch = t.lunch; csPayMode = t.payMode || 'prorate'; csColor = t.color; csEmoji = t.emoji; draw(); }
+          if (t) { editingTplId = null; csName = t.name; csStart = t.start; csEnd = t.end; csLunch = Number(t.lunch) || 0; csPayMode = t.payMode || 'prorate'; csColor = t.color; csEmoji = t.emoji; draw(); }
         };
       });
+      document.querySelectorAll('[data-edit-tpl-inline]').forEach(b => {
+        b.onclick = () => {
+          const t = state.shiftTemplates.find(x => x.id === b.dataset.editTplInline);
+          if (t) { editingTplId = t.id; csName = t.name; csStart = t.start; csEnd = t.end; csLunch = Number(t.lunch) || 0; csPayMode = t.payMode || 'prorate'; csColor = t.color; csEmoji = t.emoji; draw(); }
+        };
+      });
+      document.querySelectorAll('[data-cs-emo]').forEach(b => {
+        b.onclick = () => { syncInputs(); csEmoji = b.dataset.csEmo; draw(); };
+      });
+      const csCancelEdit = document.getElementById('cs-cancel-edit-tpl');
+      if (csCancelEdit) csCancelEdit.onclick = () => { editingTplId = null; draw(); };
+      const csUpdateTpl = document.getElementById('cs-update-tpl');
+      if (csUpdateTpl) csUpdateTpl.onclick = () => {
+        syncInputs();
+        const t = state.shiftTemplates.find(x => x.id === editingTplId);
+        if (t) {
+          t.name = csName.trim() || 'Своя смена';
+          t.start = csStart; t.end = csEnd; t.lunch = csLunch;
+          t.payMode = csPayMode; t.color = csColor; t.emoji = csEmoji;
+          editingTplId = null;
+          saveState(); draw(); showToast('Шаблон обновлён');
+        }
+      };
+      const csDelTplInline = document.getElementById('cs-del-tpl-inline');
+      if (csDelTplInline) csDelTplInline.onclick = () => {
+        state.shiftTemplates = state.shiftTemplates.filter(x => x.id !== editingTplId);
+        editingTplId = null;
+        saveState(); draw(); showToast('Шаблон удалён');
+      };
 
       const csSt = document.getElementById('cs-st'), csEn = document.getElementById('cs-en'), csLu = document.getElementById('cs-lu'), csSaveTpl = document.getElementById('cs-save-tpl');
       if (csSt) csSt.onclick = () => { syncInputs(); openTimePicker(csStart, 'Начало смены', v => { csStart = v; draw(); }); };
@@ -1531,6 +2375,9 @@ function openDayModal(dateStr, isPeriod = false) {
 
       const tAllowBtn = document.getElementById('m-tallow-btn');
       if (tAllowBtn) tAllowBtn.onclick = () => { syncInputs(); openNumPad({ title: 'Суточные', unit: '₽/день', value: tripAllowance, onConfirm: v => { tripAllowance = v; draw(); } }); };
+      const tWhBtn = document.getElementById('m-twhrs-btn');
+      if (tWhBtn) tWhBtn.onclick = () => { syncInputs(); openNumPad({ title: 'Часов работы / дороги', unit: 'ч', value: tripWeekendHours, allowDecimal: true, min: 0.5, max: 24, onConfirm: v => { tripWeekendHours = v > 0 ? v : stdH; draw(); } }); };
+      document.querySelectorAll('[data-mtwp]').forEach(b => { b.onclick = () => { syncInputs(); tripWeekendPay = b.dataset.mtwp; draw(); }; });
       const wHrsBtn = document.getElementById('m-whrs-btn');
       if (wHrsBtn) wHrsBtn.onclick = () => { syncInputs(); openNumPad({ title: 'Часов отработано', unit: 'ч', value: weekendHours, allowDecimal: true, max: 24, onConfirm: v => { weekendHours = v; draw(); } }); };
       const otBtn = document.getElementById('m-ot-btn');
@@ -1547,7 +2394,7 @@ function openDayModal(dateStr, isPeriod = false) {
 
       const clr = document.getElementById('m-clear');
       if (clr) clr.onclick = () => {
-        releaseCompOffFromDate(dateStr); syncCompOffForWeekendWork(dateStr, false);
+        releaseCompOffFromDate(dateStr); syncCompOffForWeekendWork(dateStr, false); syncCompOffForTripWeekend(dateStr, false);
         delete state.overrides[dateStr]; saveState(); closeModal(); render(); showToast('День сброшен к графику');
       };
 
@@ -1561,8 +2408,10 @@ function openDayModal(dateStr, isPeriod = false) {
         while (cur <= to && cnt < 62) {
           const ds = toDateStr(cur.getFullYear(), cur.getMonth(), cur.getDate());
           const prevOv = state.overrides[ds] || {};
+          const isOffDay = !isScheduledWorkDay(ds);
           if (prevOv.status === 'comp' && selStatus !== 'comp') releaseCompOffFromDate(ds);
           if (prevOv.status === 'weekend_work' && prevOv.weekendPayMode === '1x_comp' && !(selStatus === 'weekend_work' && weekendPayMode === '1x_comp')) syncCompOffForWeekendWork(ds, false);
+          if (prevOv.status === 'trip' && prevOv.tripWeekendPay === '1x_comp' && !(selStatus === 'trip' && isOffDay && tripWeekendPay === '1x_comp')) syncCompOffForTripWeekend(ds, false);
 
           if (selStatus === 'default' && ot === 0 && !nText) {
             delete state.overrides[ds];
@@ -1572,7 +2421,17 @@ function openDayModal(dateStr, isPeriod = false) {
               entry.customName = csName.trim() || 'Полдня'; entry.customStart = csStart; entry.customEnd = csEnd;
               entry.customLunch = csLunch; entry.customPayMode = csPayMode; entry.customColor = csColor; entry.customEmoji = csEmoji;
             }
-            if (selStatus === 'trip') { entry.tripCity = tripCity.trim() || 'Командировка'; entry.tripAllowance = Number(tripAllowance) || 0; }
+            if (selStatus === 'trip') {
+              entry.tripCity = tripCity.trim() || 'Командировка';
+              entry.tripAllowance = Number(tripAllowance) || 0;
+              if (isOffDay) {
+                entry.tripWeekendPay = tripWeekendPay;
+                if (tripWeekendPay === '2x' || tripWeekendPay === '1x_comp') {
+                  entry.tripWeekendHours = Number(tripWeekendHours) > 0 ? Number(tripWeekendHours) : stdH;
+                }
+                syncCompOffForTripWeekend(ds, tripWeekendPay === '1x_comp', entry.tripCity, nText);
+              }
+            }
             if (selStatus === 'weekend_work') {
               entry.weekendHours = Number(weekendHours) || 8; entry.weekendPayMode = weekendPayMode;
               if (weekendPayMode === '1x_comp') syncCompOffForWeekendWork(ds, true, nText);
@@ -1584,7 +2443,7 @@ function openDayModal(dateStr, isPeriod = false) {
         }
         saveState(); closeModal(); render(); showToast(cnt > 1 ? `Сохранено дней: ${cnt}` : 'Сохранено');
       };
-    });
+    }, { sheetClass: 'day-sheet' });
   };
   draw();
 }
@@ -1686,16 +2545,22 @@ function renderSettingsTab() {
 
     <!-- Варианты смен (Полдня и свои) -->
     <div class="card stack">
-      <div class="card-title" style="margin-bottom:0;">Варианты неполных смен</div>
-      ${state.shiftTemplates.map(t => `
+      <div class="card-title" style="margin-bottom:0;">
+        <span>Варианты неполных смен</span>
+        <button id="btn-add-tpl" class="btn btn-soft btn-sm">+ Добавить</button>
+      </div>
+      ${state.shiftTemplates.length ? state.shiftTemplates.map(t => `
         <div class="list-item" style="padding:9px 12px;">
-          <div>
+          <div style="min-width:0;flex:1;">
             <div class="text-sm font-bold">${t.emoji} ${t.name}</div>
-            <div class="text-xs text-muted">${t.start}–${t.end} • обед ${t.lunch}м • ${t.payMode === 'full' ? 'без вычета' : 'пересчёт по часам'}</div>
+            <div class="text-xs text-muted">${getTemplateMetaText(t)}</div>
           </div>
-          <button data-del-tpl="${t.id}" class="btn btn-danger btn-sm">✕</button>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+            <button data-edit-tpl="${t.id}" class="btn btn-soft btn-sm" title="Редактировать">✎</button>
+            <button data-del-tpl="${t.id}" class="btn btn-danger btn-sm" title="Удалить">✕</button>
+          </div>
         </div>
-      `).join('')}
+      `).join('') : `<div class="text-xs text-muted" style="text-align:center;">Шаблонов пока нет. Нажми «+ Добавить».</div>`}
     </div>
 
     <!-- Оплата и гибкая схема выплат -->
@@ -1718,7 +2583,7 @@ function renderSettingsTab() {
         <div class="segmented segmented-3">
           <button class="seg-btn ${s.advanceMode === 'days' ? 'active' : ''}" data-advmode="days">По дням</button>
           <button class="seg-btn ${s.advanceMode === 'percent' ? 'active' : ''}" data-advmode="percent">Процент</button>
-          <button class="seg-btn ${s.advanceMode === 'fixed' ? 'active' : ''}" data-advmode="fixed">Фикс. ₽</button>
+          <button class="seg-btn ${s.advanceMode === 'fixed' ? 'active' : ''}" data-advmode="fixed">Фиксированная</button>
         </div>
       </div>
 
@@ -1864,10 +2729,28 @@ function bindEvents() {
   const prev = document.getElementById('cal-prev'), next = document.getElementById('cal-next');
   if (prev) prev.onclick = goPrevMonth;
   if (next) next.onclick = goNextMonth;
+  let lastMonthBarSwipeAt = 0;
   const mPick = document.getElementById('month-title-pick');
-  if (mPick) mPick.onclick = openMonthYearPicker;
+  if (mPick) mPick.onclick = () => { if (Date.now() - lastMonthBarSwipeAt < 350) return; openMonthYearPicker(); };
   const jToday = document.getElementById('jump-today');
   if (jToday) jToday.onclick = () => { state.viewYear = 2026; state.viewMonth = 11; saveState(); render(); };
+
+  const monthBarSwipe = document.getElementById('month-bar-swipe');
+  if (monthBarSwipe) {
+    let msx = 0, msy = 0;
+    monthBarSwipe.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) return;
+      msx = e.touches[0].clientX; msy = e.touches[0].clientY;
+    }, { passive: true });
+    monthBarSwipe.addEventListener('touchend', e => {
+      if (!e.changedTouches || !e.changedTouches.length) return;
+      const dx = e.changedTouches[0].clientX - msx, dy = e.changedTouches[0].clientY - msy;
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        lastMonthBarSwipeAt = Date.now();
+        if (dx < 0) goNextMonth(); else goPrevMonth();
+      }
+    }, { passive: true });
+  }
 
   const swipeArea = document.getElementById('cal-swipe-area');
   if (swipeArea) {
@@ -1894,9 +2777,34 @@ function bindEvents() {
     };
   });
 
-  document.querySelectorAll('[data-money-mode]').forEach(b => { b.onclick = () => { state.moneyDisplayMode = b.dataset.moneyMode; saveState(); render(); }; });
+  document.querySelectorAll('[data-money-mode]').forEach(b => {
+    b.onclick = () => {
+      const nextMode = b.dataset.moneyMode;
+      if (state.moneyDisplayMode === nextMode) return;
+      state.moneyDisplayMode = nextMode;
+      saveState();
+      const slider = b.closest('.mode-slider');
+      if (slider) {
+        slider.classList.toggle('is-net', nextMode === 'net');
+        slider.querySelectorAll('[data-money-mode]').forEach(x => x.classList.toggle('active', x.dataset.moneyMode === nextMode));
+        setTimeout(() => render(), 150);
+      } else {
+        render();
+      }
+    };
+  });
   document.querySelectorAll('[data-edit-payout]').forEach(b => { b.onclick = () => openPayoutDateOverrideModal(b.dataset.editPayout); });
   document.querySelectorAll('[data-open-day]').forEach(b => { b.onclick = () => openDayModal(b.dataset.openDay, false); });
+
+  const btnAddOt = document.getElementById('btn-add-overtime');
+  if (btnAddOt) btnAddOt.onclick = () => openOvertimeModal(null);
+  document.querySelectorAll('[data-edit-overtime]').forEach(b => { b.onclick = () => openOvertimeModal(b.dataset.editOvertime); });
+  document.querySelectorAll('[data-del-overtime]').forEach(b => {
+    b.onclick = () => {
+      clearOvertimeForDate(b.dataset.delOvertime);
+      saveState(); render(); showToast('Переработка удалена');
+    };
+  });
 
   const btnAddExtra = document.getElementById('btn-add-extra');
   if (btnAddExtra) btnAddExtra.onclick = () => requirePro('Премии и компенсации', openExtraPayoutModal);
@@ -1918,8 +2826,8 @@ function bindEvents() {
       });
     });
   };
-  bindRec(recAdvBtn, 'advance', 'Факт: Аванс');
-  bindRec(recSalBtn, 'salary', 'Факт: Зарплата');
+  bindRec(recAdvBtn, 'advance', 'Пришло на карту (аванс)');
+  bindRec(recSalBtn, 'salary', 'Пришло на карту (остаток / ЗП)');
 
   // Tracking
   const btnAddComp = document.getElementById('btn-add-comp');
@@ -1948,13 +2856,28 @@ function bindEvents() {
     };
   });
   const btnQTrip = document.getElementById('btn-quick-trip');
-  if (btnQTrip) btnQTrip.onclick = () => requirePro('Командировки и суточные', openTripOnlyModal);
+  if (btnQTrip) btnQTrip.onclick = () => requirePro('Командировки и суточные', () => openTripOnlyModal(null));
+  document.querySelectorAll('[data-edit-trip]').forEach(b => {
+    b.onclick = () => requirePro('Командировки и суточные', () => {
+      const trips = getTripsLog();
+      const target = trips[Number(b.dataset.editTrip)];
+      if (target) openTripOnlyModal(target);
+    });
+  });
 
   // Settings
   document.querySelectorAll('[data-set-theme]').forEach(b => { b.onclick = () => { state.theme = b.dataset.setTheme; saveState(); applyTheme(); render(); }; });
   document.querySelectorAll('[data-sch]').forEach(b => { b.onclick = () => { state.settings.scheduleType = b.dataset.sch; saveState(); render(); }; });
   document.querySelectorAll('[data-wd-ov]').forEach(b => { b.onclick = () => openWeekdayOverrideModal(Number(b.dataset.wdOv)); });
   document.querySelectorAll('[data-wnorm]').forEach(b => { b.onclick = () => { state.settings.weeklyNorm = Number(b.dataset.wnorm); saveState(); render(); }; });
+  const btnAddTpl = document.getElementById('btn-add-tpl');
+  if (btnAddTpl) btnAddTpl.onclick = () => openShiftTemplateModal(null);
+  document.querySelectorAll('[data-edit-tpl]').forEach(b => {
+    b.onclick = () => {
+      const tpl = state.shiftTemplates.find(x => x.id === b.dataset.editTpl);
+      if (tpl) openShiftTemplateModal(tpl);
+    };
+  });
   document.querySelectorAll('[data-del-tpl]').forEach(b => { b.onclick = () => { state.shiftTemplates = state.shiftTemplates.filter(x => x.id !== b.dataset.delTpl); saveState(); render(); showToast('Шаблон удалён'); }; });
   document.querySelectorAll('[data-pay]').forEach(b => { b.onclick = () => { state.settings.payType = b.dataset.pay; saveState(); render(); }; });
   document.querySelectorAll('[data-inmode]').forEach(b => { b.onclick = () => { state.settings.inputMode = b.dataset.inmode; saveState(); render(); }; });
@@ -2020,7 +2943,15 @@ function bindEvents() {
 document.getElementById('btn-theme-toggle').onclick = toggleTheme;
 document.querySelectorAll('.nav-btn').forEach(b => { b.onclick = () => { state.activeTab = b.dataset.tab; saveState(); render(); }; });
 document.getElementById('btn-add-period').onclick = () => openDayModal(toDateStr(state.viewYear, state.viewMonth, 1), true);
-document.getElementById('btn-tier-pill').onclick = () => { state.activeTab = 'settings'; saveState(); render(); };
+const openSettingsFromHeader = () => { state.activeTab = 'settings'; saveState(); render(); };
+const brandBtn = document.getElementById('btn-brand-settings');
+if (brandBtn) {
+  brandBtn.onclick = openSettingsFromHeader;
+  brandBtn.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSettingsFromHeader(); } };
+} else {
+  document.getElementById('btn-tier-pill').onclick = openSettingsFromHeader;
+}
 
+initTelegramSwipeGuard();
 applyTheme();
 render();
