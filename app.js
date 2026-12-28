@@ -1,4 +1,4 @@
-const APP_VERSION = '7.6.2';
+const APP_VERSION = '7.6.3';
 
 const HTML_ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 function escHtml(str) {
@@ -46,7 +46,11 @@ const DEFAULT_STATE = {
     advancePercent: 50,
     advanceFixedAmount: 45000,
     autoShiftPayouts: true,
-    tripDailyAllowance: 700
+    tripDailyAllowance: 700,
+    scholarshipEnabled: false,
+    scholarshipAmount: 3000,
+    scholarshipDay: 25,
+    scholarshipAutoShift: true
   },
   shiftTemplates: structuredClone(DEFAULT_SHIFT_TEMPLATES),
   cellView: {
@@ -65,7 +69,8 @@ const DEFAULT_STATE = {
   compOffs: [],
   extraPayouts: [],
   payoutDateOverrides: {},
-  actualReceived: {}
+  actualReceived: {},
+  scholarshipOverrides: {}
 };
 
 function isPlainObject(v) {
@@ -102,7 +107,8 @@ function normalizeState(p) {
     compOffs: Array.isArray(p.compOffs) ? p.compOffs : [],
     extraPayouts: Array.isArray(p.extraPayouts) ? p.extraPayouts : [],
     payoutDateOverrides: isPlainObject(p.payoutDateOverrides) ? p.payoutDateOverrides : {},
-    actualReceived: isPlainObject(p.actualReceived) ? p.actualReceived : {}
+    actualReceived: isPlainObject(p.actualReceived) ? p.actualReceived : {},
+    scholarshipOverrides: isPlainObject(p.scholarshipOverrides) ? p.scholarshipOverrides : {}
   };
   let vy = Number(merged.viewYear);
   let vm = Number(merged.viewMonth);
@@ -118,6 +124,10 @@ function normalizeState(p) {
   } else {
     merged.settings.baseRate = parseNumberOrDefault(merged.settings.ratesByType[pt], merged.settings.baseRate);
   }
+  merged.settings.scholarshipEnabled = !!merged.settings.scholarshipEnabled;
+  merged.settings.scholarshipAmount = Math.max(0, parseNumberOrDefault(merged.settings.scholarshipAmount, DEFAULT_STATE.settings.scholarshipAmount));
+  merged.settings.scholarshipDay = Math.max(1, Math.min(31, Math.trunc(parseNumberOrDefault(merged.settings.scholarshipDay, DEFAULT_STATE.settings.scholarshipDay))));
+  merged.settings.scholarshipAutoShift = merged.settings.scholarshipAutoShift !== undefined ? !!merged.settings.scholarshipAutoShift : true;
   merged.viewYear = vy;
   merged.viewMonth = vm;
   return merged;
@@ -495,10 +505,14 @@ function showToast(msg) {
 // =========================================================================
 function openNumPad({ title, unit = '', value = '', allowDecimal = false, min = 0, max = 99999999, allowEmpty = false, onConfirm }) {
   let buf = (value === '' || value === null || value === undefined) ? '' : String(value).replace('.', ',');
+  let replaceOnNext = buf !== '';
 
   const renderDisplay = () => {
     const el = document.getElementById('np-disp');
-    if (el) el.textContent = buf === '' ? '0' : buf;
+    if (el) {
+      el.textContent = buf === '' ? '0' : buf;
+      el.classList.toggle('is-selected', replaceOnNext && buf !== '');
+    }
   };
 
   const head = `
@@ -509,7 +523,7 @@ function openNumPad({ title, unit = '', value = '', allowDecimal = false, min = 
   `;
   const body = `
     <div class="numpad-display">
-      <span id="np-disp" class="numpad-val">${buf === '' ? '0' : buf}</span>
+      <span id="np-disp" class="numpad-val ${replaceOnNext ? 'is-selected' : ''}">${buf === '' ? '0' : buf}</span>
       <div class="numpad-right">
         ${unit ? `<span class="numpad-unit">${unit}</span>` : ''}
         ${allowDecimal ? `<button class="numpad-clear-inline" data-np="C">Очистить</button>` : ''}
@@ -534,6 +548,7 @@ function openNumPad({ title, unit = '', value = '', allowDecimal = false, min = 
     document.getElementById('np-cancel').onclick = closeTopModal;
 
     const doBackspace = () => {
+      replaceOnNext = false;
       if (buf.length > 0) {
         buf = buf.slice(0, -1);
         renderDisplay();
@@ -562,10 +577,15 @@ function openNumPad({ title, unit = '', value = '', allowDecimal = false, min = 
         b.addEventListener('contextmenu', e => e.preventDefault());
       } else {
         b.onclick = () => {
-          if (k === 'C') buf = '';
-          else if (k === ',') { if (!buf.includes(',')) buf = (buf === '' ? '0,' : buf + ','); }
-          else {
-            if (buf === '0') buf = k;
+          if (k === 'C') {
+            buf = '';
+            replaceOnNext = false;
+          } else if (k === ',') {
+            if (replaceOnNext) { buf = '0,'; replaceOnNext = false; }
+            else if (!buf.includes(',')) buf = (buf === '' ? '0,' : buf + ',');
+          } else {
+            if (replaceOnNext) { buf = k; replaceOnNext = false; }
+            else if (buf === '0') buf = k;
             else if (buf.length < 11) buf += k;
           }
           renderDisplay();
@@ -1407,6 +1427,16 @@ function renderMoneyTab() {
           <span class="font-extrabold text-emerald">${formatMoney(isNet ? calc.salaryNet : calc.salaryPreTax)}</span>
         </div>
       </div>
+
+      ${calc.scholarship.enabled ? `
+        <div class="list-item" style="padding:9px 11px;">
+          <div style="min-width:0;">
+            <div class="text-xs font-bold">🎓 Стипендия (${formatRuDate(calc.scholarship.date.actualStr)})</div>
+            <div class="text-xs text-muted">Всего со стипендией: <strong>${formatMoney((isNet ? calc.totalNet : calc.totalPreTax) + calc.scholarship.amount)}</strong></div>
+          </div>
+          <span class="font-extrabold text-emerald" style="flex-shrink:0;">+${formatMoney(calc.scholarship.amount)}</span>
+        </div>
+      ` : ''}
     </div>
 
     <div class="card stack">
@@ -1440,13 +1470,41 @@ function renderMoneyTab() {
       <div class="list-item">
         <div>
           <div class="font-bold">2. Зарплата • ${formatRuDate(calc.salaryDate.actualStr)}</div>
-          <div class="text-xs text-muted">${calc.salaryDate.manual ? `Вручную (${escHtml(calc.salaryDate.reason)})` : (calc.salaryDate.shifted ? `Перенос с ${formatRuDate(calc.salaryDate.originalStr)}` : 'Остаток + доплаты')}</div>
+          <div class="text-xs text-muted">${calc.salaryDate.manual ? `Вручную (${escHtml(calc.salaryDate.reason)})` : (calc.salaryDate.shifted ? `Перенос с ${formatRuDate(calc.salaryDate.originalStr)}` : 'Остаток за месяц')}</div>
         </div>
         <div style="text-align:right;">
           <div class="font-extrabold text-emerald">${formatMoney(isNet ? calc.salaryNet : calc.salaryPreTax)}</div>
           <button data-edit-payout="salary" class="btn btn-soft btn-sm" style="margin-top:4px;">Изменить дату</button>
         </div>
       </div>
+      ${calc.extras.map((ex, idx) => {
+        const taxShort = ex.taxMode === 'none' ? 'без НДФЛ' : (ex.taxMode === 'partial' ? 'частичный НДФЛ' : 'с НДФЛ');
+        const prShort = ex.ratio < 0.999 ? ` • ${Math.round(ex.ratio * 100)}%` : '';
+        return `
+          <div class="list-item">
+            <button type="button" data-edit-extra="${escHtml(ex.id)}" style="flex:1;min-width:0;border:none;background:transparent;padding:0;cursor:pointer;font-family:inherit;text-align:left;">
+              <div class="font-bold" style="color:var(--text);">${idx + 3}. ${escHtml(ex.label)} • ${formatRuDate(ex.resolvedDate)}</div>
+              <div class="text-xs text-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${ex.comment ? `${escHtml(ex.comment)} • ` : ''}${taxShort}${prShort}</div>
+            </button>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              <span class="font-extrabold text-emerald">+${formatMoney(isNet ? ex.net : ex.preTax)}</span>
+              <button type="button" data-edit-extra="${escHtml(ex.id)}" class="btn btn-soft btn-sm" title="Редактировать">✎</button>
+            </div>
+          </div>
+        `;
+      }).join('')}
+      ${calc.scholarship.enabled ? `
+        <div class="list-item">
+          <button type="button" data-edit-scholarship="1" style="flex:1;min-width:0;border:none;background:transparent;padding:0;cursor:pointer;font-family:inherit;text-align:left;">
+            <div class="font-bold" style="color:var(--text);">🎓 Стипендия • ${formatRuDate(calc.scholarship.date.actualStr)}</div>
+            <div class="text-xs text-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Без НДФЛ${calc.scholarship.isOverride ? ' • изменена на этот месяц' : ''}${calc.scholarship.note ? ` (${escHtml(calc.scholarship.note)})` : (calc.scholarship.date.shifted ? ` • перенос с ${formatRuDate(calc.scholarship.date.originalStr)}` : '')}</div>
+          </button>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+            <span class="font-extrabold text-emerald">+${formatMoney(calc.scholarship.amount)}</span>
+            <button type="button" data-edit-scholarship="1" class="btn btn-soft btn-sm" title="Изменить сумму за месяц">✎</button>
+          </div>
+        </div>
+      ` : ''}
     </div>
 
     <!-- Детализация -->
@@ -1509,14 +1567,15 @@ function renderMoneyTab() {
         const taxLbl = ex.taxMode === 'none' ? 'без НДФЛ' : (ex.taxMode === 'partial' ? `частичный НДФЛ (без налога ${formatMoney(ex.taxFree)})` : 'с НДФЛ');
         const prLbl = ex.ratio < 0.999 ? ` • пересчёт ${Math.round(ex.ratio * 100)}%` : '';
         return `
-          <div class="list-item">
-            <div>
-              <div class="font-bold text-sm">${escHtml(ex.label)}${ex.comment ? ` — ${escHtml(ex.comment)}` : ''}</div>
-              <div class="text-xs text-muted">${formatRuDate(ex.resolvedDate)} • ${taxLbl}${prLbl}</div>
-            </div>
-            <div style="display:flex;align-items:center;gap:8px;">
+          <div class="list-item" style="padding:9px 10px;">
+            <button type="button" data-edit-extra="${escHtml(ex.id)}" style="flex:1;min-width:0;border:none;background:transparent;padding:0;cursor:pointer;font-family:inherit;text-align:left;">
+              <div class="font-bold text-sm" style="color:var(--text);">${escHtml(ex.label)}${ex.comment ? ` — ${escHtml(ex.comment)}` : ''}</div>
+              <div class="text-xs text-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${formatRuDate(ex.resolvedDate)} • ${taxLbl}${prLbl}</div>
+            </button>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
               <span class="font-bold text-emerald">+${formatMoney(isNet ? ex.net : ex.preTax)}</span>
-              <button data-del-extra="${escHtml(ex.id)}" class="btn btn-danger btn-sm">✕</button>
+              <button type="button" data-edit-extra="${escHtml(ex.id)}" class="btn btn-soft btn-sm" title="Редактировать">✎</button>
+              <button type="button" data-del-extra="${escHtml(ex.id)}" class="btn btn-danger btn-sm" title="Удалить">✕</button>
             </div>
           </div>
         `;
@@ -1546,6 +1605,7 @@ function renderMoneyTab() {
 }
 
 function clearOvertimeForDate(dateStr, clearMatchingNote = null) {
+  syncCompOffForOvertime(dateStr, false);
   const ov = state.overrides[dateStr];
   if (!ov) return;
   delete ov.overtimeHours;
@@ -1708,6 +1768,7 @@ function openOvertimeModal(editDateStr = null) {
           overtimeRule: rule,
           note: finalNote
         };
+        syncCompOffForOvertime(dateVal, rule === 'comp', h, finalNote);
 
         saveState(); closeModal(); render();
         const savedDt = parseDateStr(dateVal);
@@ -1719,23 +1780,55 @@ function openOvertimeModal(editDateStr = null) {
   draw();
 }
 
-function openExtraPayoutModal() {
-  let category = 'bonus'; // 'bonus' | 'compensation' | 'other'
-  let recurrence = 'once'; // 'once' | 'monthly' | 'quarterly' | 'annual'
-  let amountVal = 15000, inputMode = 'pretax';
-  let taxMode = 'full'; // 'full' | 'none' | 'partial'
-  let nonTaxablePart = 5000;
-  let prorateByAbsence = false;
-  let comment = '';
-  let dateVal = toDateStr(state.viewYear, state.viewMonth, 15);
+function openExtraPayoutModal(editItem = null) {
+  const isEdit = !!editItem;
+  let category = isEdit ? (editItem.category || 'bonus') : 'bonus'; // 'bonus' | 'compensation' | 'other'
+  let recurrence = isEdit ? (editItem.recurrence || 'once') : 'once'; // 'once' | 'monthly' | 'quarterly' | 'annual'
+  let amountVal = isEdit ? (Number(editItem.amount) || 0) : 15000;
+  let inputMode = isEdit ? (editItem.inputMode || 'pretax') : 'pretax';
+  let taxMode = isEdit ? (editItem.taxMode || (editItem.taxable === false ? 'none' : 'full')) : 'full'; // 'full' | 'none' | 'partial'
+  let nonTaxablePart = isEdit ? (Number(editItem.nonTaxablePart) || 0) : 5000;
+  if (nonTaxablePart > amountVal) nonTaxablePart = amountVal;
+  let prorateByAbsence = isEdit ? !!editItem.prorateByAbsence : false;
+  let comment = isEdit ? (editItem.comment || '') : '';
+  let dateVal = isEdit ? (editItem.date || toDateStr(state.viewYear, state.viewMonth, 15)) : toDateStr(state.viewYear, state.viewMonth, 15);
 
   const draw = () => {
     const ndflRate = getNdflRate();
+    const curCalc = calculateMonth(state.viewYear, state.viewMonth);
+    const ratio = (category === 'bonus' && prorateByAbsence) ? curCalc.workedRatio : 1;
+    const rawTotal = (Number(amountVal) || 0) * ratio;
     const taxablePart = Math.max(0, amountVal - nonTaxablePart);
-    const partialNdfl = inputMode === 'net' ? (taxablePart / (1 - ndflRate) - taxablePart) : (taxablePart * ndflRate);
-    const partialNet = inputMode === 'net' ? amountVal : (nonTaxablePart + taxablePart - partialNdfl);
 
-    const head = `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">💰 Выплата / Премия</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`;
+    let prevPreTax = rawTotal, prevNet = rawTotal, prevNdfl = 0;
+    if (taxMode === 'none') {
+      prevPreTax = rawTotal; prevNet = rawTotal; prevNdfl = 0;
+    } else if (taxMode === 'partial') {
+      const nonTaxScaled = Math.min(rawTotal, (Number(nonTaxablePart) || 0) * ratio);
+      const taxPartRaw = Math.max(0, rawTotal - nonTaxScaled);
+      if (inputMode === 'net') {
+        const taxablePre = taxPartRaw / (1 - ndflRate);
+        prevNdfl = taxablePre - taxPartRaw;
+        prevPreTax = nonTaxScaled + taxablePre;
+        prevNet = rawTotal;
+      } else {
+        prevNdfl = taxPartRaw * ndflRate;
+        prevPreTax = rawTotal;
+        prevNet = nonTaxScaled + (taxPartRaw - prevNdfl);
+      }
+    } else {
+      if (inputMode === 'net') {
+        prevPreTax = rawTotal / (1 - ndflRate);
+        prevNdfl = prevPreTax - rawTotal;
+        prevNet = rawTotal;
+      } else {
+        prevPreTax = rawTotal;
+        prevNdfl = rawTotal * ndflRate;
+        prevNet = rawTotal - prevNdfl;
+      }
+    }
+
+    const head = `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">💰 ${isEdit ? 'Редактировать выплату' : 'Выплата / Премия'}</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`;
     const body = `
       <div class="stack">
         <div>
@@ -1782,7 +1875,6 @@ function openExtraPayoutModal() {
               <div class="field"><label>Необлагаемая часть</label><button id="ep-nt-btn" class="num-field" style="background:var(--surface);"><span>${nonTaxablePart.toLocaleString('ru-RU')}</span><span class="nf-unit">₽</span></button></div>
               <div class="field"><label>Облагаемая часть</label><button id="ep-tx-btn" class="num-field" style="background:var(--surface);"><span>${taxablePart.toLocaleString('ru-RU')}</span><span class="nf-unit">₽</span></button></div>
             </div>
-            <div class="text-xs text-muted">НДФЛ: <strong>${formatMoney(partialNdfl)}</strong> • На руки: <strong class="text-emerald">${formatMoney(partialNet)}</strong></div>
           </div>
         ` : ''}
 
@@ -1793,20 +1885,38 @@ function openExtraPayoutModal() {
           </div>
         ` : ''}
 
+        <!-- Живой предпросмотр начисления -->
+        <div style="padding:10px 12px;border-radius:14px;background:var(--surface-2);font-size:12px;">
+          <div class="row-between">
+            <span class="text-muted">К выплате (на руки)</span>
+            <strong class="text-emerald" style="font-size:14px;">+${formatMoney(prevNet)}</strong>
+          </div>
+          <div class="row-between text-xs text-muted" style="margin-top:3px;">
+            <span>До НДФЛ: <strong>${formatMoney(prevPreTax)}</strong></span>
+            <span>${taxMode === 'none' ? 'Без НДФЛ' : `НДФЛ (${getNdflPercent()}%): ${formatMoney(prevNdfl)}`}</span>
+          </div>
+          ${ratio < 0.999 ? `<div class="text-xs text-amber" style="margin-top:3px;">С учётом пересчёта за месяц: ${Math.round(ratio * 100)}%</div>` : ''}
+        </div>
+
         <div class="field"><label>Комментарий</label><input id="ep-com" type="text" enterkeyhint="done" class="input" value="${escHtml(comment)}" placeholder="Например, за 4 квартал" /></div>
 
         <!-- Дата внизу формы -->
         <div class="field"><label>Дата выплаты</label><button id="ep-date-btn" class="picker-btn"><span>${formatRuDateFull(dateVal)}</span><span>📅</span></button></div>
       </div>
     `;
-    const foot = `<button id="ep-save" class="btn btn-primary btn-full btn-confirm">Добавить выплату</button>`;
+    const foot = `
+      <div style="display:flex;gap:8px;">
+        <button id="ep-save" class="btn btn-primary btn-confirm" style="flex:1;">${isEdit ? 'Сохранить' : 'Добавить выплату'}</button>
+        ${isEdit ? `<button id="ep-del" class="btn btn-danger btn-confirm">Удалить</button>` : ''}
+      </div>
+    `;
 
     showModal(head, body, foot, () => {
       const sync = () => { comment = document.getElementById('ep-com').value; };
       document.getElementById('m-close').onclick = closeModal;
       document.querySelectorAll('#modal-sheet [data-help]').forEach(b => { b.onclick = e => { e.stopPropagation(); openHelp(b.dataset.help); }; });
       document.querySelectorAll('[data-epc]').forEach(b => {
-        b.onclick = () => { sync(); category = b.dataset.epc; if (category === 'compensation' && taxMode === 'full') taxMode = 'none'; draw(); };
+        b.onclick = () => { sync(); category = b.dataset.epc; if (!isEdit && category === 'compensation' && taxMode === 'full') taxMode = 'none'; draw(); };
       });
       document.querySelectorAll('[data-epr]').forEach(b => { b.onclick = () => { sync(); recurrence = b.dataset.epr; draw(); }; });
       document.querySelectorAll('[data-epm]').forEach(b => { b.onclick = () => { sync(); inputMode = b.dataset.epm; draw(); }; });
@@ -1824,18 +1934,89 @@ function openExtraPayoutModal() {
       if (prSw) prSw.onclick = () => { sync(); prorateByAbsence = !prorateByAbsence; draw(); };
 
       document.getElementById('ep-date-btn').onclick = () => { sync(); openDatePicker(dateVal, 'Дата выплаты', v => { dateVal = v; draw(); }); };
+
+      const delBtn = document.getElementById('ep-del');
+      if (delBtn && isEdit) {
+        delBtn.onclick = () => {
+          state.extraPayouts = state.extraPayouts.filter(x => x.id !== editItem.id);
+          saveState(); closeModal(); render(); showToast('Выплата удалена');
+        };
+      }
+
       document.getElementById('ep-save').onclick = () => {
         sync();
         if (!amountVal || amountVal <= 0) { showToast('Укажи сумму больше 0'); return; }
         const catLbl = category === 'bonus' ? 'Премия' : (category === 'compensation' ? 'Компенсация' : 'Выплата');
-        state.extraPayouts.push({
-          id: 'ep_' + Date.now(), category, label: catLbl, date: dateVal, amount: amountVal,
+        const payload = {
+          category, label: catLbl, date: dateVal, amount: amountVal,
           inputMode, taxMode, nonTaxablePart: taxMode === 'partial' ? nonTaxablePart : 0,
           recurrence, prorateByAbsence: category === 'bonus' ? prorateByAbsence : false, comment: comment.trim()
-        });
-        saveState(); closeModal(); render(); showToast('Выплата добавлена');
+        };
+        if (isEdit) {
+          Object.assign(editItem, payload);
+        } else {
+          state.extraPayouts.push({ id: 'ep_' + Date.now(), ...payload });
+        }
+        saveState(); closeModal(); render(); showToast(isEdit ? 'Выплата обновлена' : 'Выплата добавлена');
       };
     });
+  };
+  draw();
+}
+
+function openScholarshipOverrideModal(year, month) {
+  const monthKey = `${year}-${pad2(month + 1)}`;
+  const cur = getScholarshipForMonth(year, month);
+  let amountVal = cur.amount;
+  let noteVal = cur.note || '';
+
+  const draw = () => {
+    showModal(
+      `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">🎓 Стипендия • ${MONTH_NAMES[month]} ${year}</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`,
+      `<div class="stack">
+         <div class="field">
+           <label>Сумма стипендии за этот месяц</label>
+           <button id="sc-amt-btn" class="num-field"><span>${amountVal.toLocaleString('ru-RU')}</span><span class="nf-unit">₽</span></button>
+         </div>
+         <div class="field">
+           <label>Комментарий (необязательно)</label>
+           <input id="sc-note" type="text" enterkeyhint="done" class="input" value="${escHtml(noteVal)}" placeholder="Например, повышенная / конец семестра" />
+         </div>
+         <div class="text-xs text-muted" style="padding:8px 10px;border-radius:12px;background:var(--surface-2);">
+           Базовая стипендия: <strong>${formatMoney(cur.baseAmount)}</strong> • Без НДФЛ, не влияет на расчёт зарплаты.
+         </div>
+       </div>`,
+      `<div style="display:flex;gap:8px;">
+         <button id="sc-save" class="btn btn-primary btn-confirm" style="flex:1;">Сохранить</button>
+         ${cur.isOverride ? `<button id="sc-reset" class="btn btn-danger btn-confirm">Базовая</button>` : ''}
+       </div>`,
+      () => {
+        const sync = () => { const el = document.getElementById('sc-note'); if (el) noteVal = el.value; };
+        document.getElementById('m-close').onclick = closeModal;
+        document.getElementById('sc-amt-btn').onclick = () => {
+          sync();
+          openNumPad({ title: 'Стипендия за месяц', unit: '₽', value: amountVal, min: 0, onConfirm: v => { amountVal = v; draw(); } });
+        };
+        const rst = document.getElementById('sc-reset');
+        if (rst) {
+          rst.onclick = () => {
+            if (state.scholarshipOverrides) delete state.scholarshipOverrides[monthKey];
+            saveState(); closeModal(); render(); showToast('Возвращена базовая стипендия');
+          };
+        }
+        document.getElementById('sc-save').onclick = () => {
+          sync();
+          if (!isPlainObject(state.scholarshipOverrides)) state.scholarshipOverrides = {};
+          const cleanNote = (noteVal || '').trim();
+          if (amountVal === cur.baseAmount && !cleanNote) {
+            delete state.scholarshipOverrides[monthKey];
+          } else {
+            state.scholarshipOverrides[monthKey] = { amount: amountVal, note: cleanNote };
+          }
+          saveState(); closeModal(); render(); showToast('Стипендия за месяц обновлена');
+        };
+      }
+    );
   };
   draw();
 }
@@ -2618,7 +2799,7 @@ function openDayModal(dateStr, isPeriod = false) {
 
       const clr = document.getElementById('m-clear');
       if (clr) clr.onclick = () => {
-        releaseCompOffFromDate(dateStr); syncCompOffForWeekendWork(dateStr, false); syncCompOffForTripWeekend(dateStr, false);
+        releaseCompOffFromDate(dateStr); syncCompOffForWeekendWork(dateStr, false); syncCompOffForTripWeekend(dateStr, false); syncCompOffForOvertime(dateStr, false);
         delete state.overrides[dateStr]; saveState(); closeModal(); render(); showToast('День сброшен к графику');
       };
 
@@ -2637,6 +2818,7 @@ function openDayModal(dateStr, isPeriod = false) {
           if (prevOv.status === 'weekend_work' && prevOv.weekendPayMode === '1x_comp' && !(selStatus === 'weekend_work' && weekendPayMode === '1x_comp')) syncCompOffForWeekendWork(ds, false);
           if (prevOv.status === 'trip' && prevOv.tripWeekendPay === '1x_comp' && !(selStatus === 'trip' && isOffDay && tripWeekendPay === '1x_comp')) syncCompOffForTripWeekend(ds, false);
 
+          syncCompOffForOvertime(ds, selStatus !== 'comp' && ot > 0 && overtimeRule === 'comp', ot, nText);
           if (selStatus === 'default' && ot === 0 && !nText) {
             delete state.overrides[ds];
           } else {
@@ -2827,6 +3009,26 @@ function renderSettingsTab() {
 
       <div class="switch-row" id="sw-autoshift"><span class="text-sm font-bold">Автоперенос выплат с выходных</span><div class="switch ${s.autoShiftPayouts ? 'on' : ''}"></div></div>
       <div class="field"><label>Суточные в командировке</label><button id="s-tripallow-btn" class="num-field"><span>${s.tripDailyAllowance}</span><span class="nf-unit">₽/день</span></button></div>
+    </div>
+
+    <!-- Профиль студента (стипендия) -->
+    <div class="card stack">
+      <div class="card-title" style="margin-bottom:0;">Профиль студента</div>
+      <div class="switch-row" id="sw-scholarship">
+        <span class="text-sm font-bold">🎓 Я получаю стипендию</span>
+        <div class="switch ${s.scholarshipEnabled ? 'on' : ''}"></div>
+      </div>
+      ${s.scholarshipEnabled ? `
+        <div class="grid-2">
+          <div class="field"><label>Базовая стипендия</label><button id="s-schol-amt-btn" class="num-field"><span>${Number(s.scholarshipAmount).toLocaleString('ru-RU')}</span><span class="nf-unit">₽</span></button></div>
+          <div class="field"><label>День выплаты</label><button id="s-schol-day-btn" class="num-field"><span>${s.scholarshipDay}</span><span class="nf-unit">число</span></button></div>
+        </div>
+        <div class="switch-row" id="sw-schol-shift">
+          <span class="text-sm font-bold">Переносить с выходных на рабочий день</span>
+          <div class="switch ${s.scholarshipAutoShift ? 'on' : ''}"></div>
+        </div>
+        <div class="text-xs text-muted">Не облагается НДФЛ и не влияет на расчёт зарплаты. Сумму за конкретный месяц можно изменить на вкладке «Деньги».</div>
+      ` : ''}
     </div>
 
     <!-- Тариф Free / PRO -->
@@ -3123,8 +3325,17 @@ function bindEvents() {
   });
 
   const btnAddExtra = document.getElementById('btn-add-extra');
-  if (btnAddExtra) btnAddExtra.onclick = () => requirePro('Премии и компенсации', openExtraPayoutModal);
+  if (btnAddExtra) btnAddExtra.onclick = () => requirePro('Премии и компенсации', () => openExtraPayoutModal(null));
+  document.querySelectorAll('[data-edit-extra]').forEach(b => {
+    b.onclick = () => requirePro('Премии и компенсации', () => {
+      const item = state.extraPayouts.find(x => x.id === b.dataset.editExtra);
+      if (item) openExtraPayoutModal(item);
+    });
+  });
   document.querySelectorAll('[data-del-extra]').forEach(b => { b.onclick = () => { state.extraPayouts = state.extraPayouts.filter(x => x.id !== b.dataset.delExtra); saveState(); render(); showToast('Удалено'); }; });
+  document.querySelectorAll('[data-edit-scholarship]').forEach(b => {
+    b.onclick = () => openScholarshipOverrideModal(state.viewYear, state.viewMonth);
+  });
 
   const recAdvBtn = document.getElementById('rec-adv-btn'), recSalBtn = document.getElementById('rec-sal-btn');
   const bindRec = (btn, field, title) => {
@@ -3242,6 +3453,13 @@ function bindEvents() {
 
   const swAuto = document.getElementById('sw-autoshift');
   if (swAuto) swAuto.onclick = () => { state.settings.autoShiftPayouts = !state.settings.autoShiftPayouts; saveState(); render(); };
+
+  const swSchol = document.getElementById('sw-scholarship');
+  if (swSchol) swSchol.onclick = () => { state.settings.scholarshipEnabled = !state.settings.scholarshipEnabled; saveState(); render(); };
+  const swScholShift = document.getElementById('sw-schol-shift');
+  if (swScholShift) swScholShift.onclick = () => { state.settings.scholarshipAutoShift = !state.settings.scholarshipAutoShift; saveState(); render(); };
+  bindNumBtn('s-schol-amt-btn', 'Базовая стипендия', '₽', 'scholarshipAmount', { min: 0 });
+  bindNumBtn('s-schol-day-btn', 'День выплаты стипендии', 'число', 'scholarshipDay', { min: 1, max: 31 });
 
   const btnActKey = document.getElementById('btn-activate-key');
   const setProKeyInp = document.getElementById('set-pro-key');

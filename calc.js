@@ -207,6 +207,22 @@ function syncCompOffForTripWeekend(dateStr, isAdding, city = '', noteText = '') 
   }
 }
 
+function syncCompOffForOvertime(dateStr, isAdding, hours = 0, noteText = '') {
+  const idx = state.compOffs.findIndex(c => c.source === 'overtime' && c.earnedDate === dateStr);
+  if (isAdding) {
+    const hVal = Number(hours) || 0;
+    const hPart = hVal > 0 ? `+${hVal} ч` : '';
+    const cleanNote = (noteText || '').trim();
+    const reason = cleanNote
+      ? (hPart ? `${cleanNote} (${hPart})` : cleanNote)
+      : (hPart ? `Переработка ${hPart} (в отгул)` : 'Переработка (в отгул)');
+    if (idx === -1) state.compOffs.push({ id: 'co_ot_' + dateStr, earnedDate: dateStr, reason, source: 'overtime', usedDate: null });
+    else state.compOffs[idx].reason = reason;
+  } else if (idx !== -1 && !state.compOffs[idx].usedDate) {
+    state.compOffs.splice(idx, 1);
+  }
+}
+
 function assignCompOffToDate(dateStr, specificId = null, noteText = '', forceStandalone = false) {
   const existing = state.compOffs.find(c => c.usedDate === dateStr);
   if (existing) { if (noteText.trim()) existing.reason = noteText.trim(); return existing; }
@@ -295,6 +311,43 @@ function getExtraPayoutsForMonth(year, month, workedRatio = 1) {
     }
   }
   return results.sort((a, b) => a.resolvedDate.localeCompare(b.resolvedDate));
+}
+
+function getScholarshipForMonth(year, month) {
+  const s = state.settings;
+  if (!s || !s.scholarshipEnabled) {
+    return { enabled: false, amount: 0, baseAmount: 0, isOverride: false, note: '', date: null };
+  }
+  const monthKey = `${year}-${pad2(month + 1)}`;
+  const baseAmount = Math.max(0, parseNumberOrDefault(s.scholarshipAmount, 0));
+  const ov = state.scholarshipOverrides ? state.scholarshipOverrides[monthKey] : undefined;
+  const isOverride = ov !== undefined && ov !== null && (typeof ov === 'number' || (isPlainObject(ov) && ov.amount !== undefined && ov.amount !== ''));
+  const amount = isOverride
+    ? Math.max(0, parseNumberOrDefault(typeof ov === 'number' ? ov : ov.amount, baseAmount))
+    : baseAmount;
+  const note = (isPlainObject(ov) && ov.note) ? String(ov.note).trim() : '';
+
+  const dayOfMonth = Math.max(1, Math.min(31, Math.trunc(parseNumberOrDefault(s.scholarshipDay, 25))));
+  const maxD = getDaysInMonth(year, month);
+  let dt = new Date(year, month, Math.min(dayOfMonth, maxD));
+  const originalStr = toDateStr(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  let shifted = false;
+  if (s.scholarshipAutoShift) {
+    let guard = 0;
+    while (getRFDayInfo(toDateStr(dt.getFullYear(), dt.getMonth(), dt.getDate())).isOfficialOff && guard < 15) {
+      dt.setDate(dt.getDate() - 1);
+      shifted = true;
+      guard++;
+    }
+  }
+  return {
+    enabled: true,
+    amount: Math.round(amount),
+    baseAmount: Math.round(baseAmount),
+    isOverride,
+    note,
+    date: { originalStr, actualStr: toDateStr(dt.getFullYear(), dt.getMonth(), dt.getDate()), shifted }
+  };
 }
 
 function calculateMonth(year, month) {
@@ -476,9 +529,15 @@ function calculateMonth(year, month) {
   const extras = getExtraPayoutsForMonth(year, month, workedRatio);
   const extrasTaxablePreTax = extras.reduce((acc, e) => acc + e.taxablePreTax, 0);
   const extrasTaxFree = extras.reduce((acc, e) => acc + e.taxFree, 0);
+  const extrasPreTax = extras.reduce((acc, e) => acc + e.preTax, 0);
+  const extrasNet = extras.reduce((acc, e) => acc + e.net, 0);
 
   const baseAfterDedPreTax = Math.max(0, basePayPreTax + customShiftAdjPreTax - unpaidDedPreTax - vacationDedPreTax - sickDedPreTax);
-  const taxablePreTax = Math.max(0, baseAfterDedPreTax + vacationPayPreTax + sickPayPreTax + tripAllowanceTaxable + overtimePreTax + weekendWorkPreTax + extrasTaxablePreTax);
+  const workTaxablePreTax = Math.max(0, baseAfterDedPreTax + vacationPayPreTax + sickPayPreTax + tripAllowanceTaxable + overtimePreTax + weekendWorkPreTax);
+  const workNdflAmount = Math.round(workTaxablePreTax * ndflRate);
+  const workTaxableNet = Math.round(workTaxablePreTax - workNdflAmount);
+
+  const taxablePreTax = Math.max(0, workTaxablePreTax + extrasTaxablePreTax);
   const ndflAmount = Math.round(taxablePreTax * ndflRate);
   const totalPreTax = Math.round(taxablePreTax + tripAllowanceFree + extrasTaxFree);
   const totalNet = Math.round(taxablePreTax - ndflAmount + tripAllowanceFree + extrasTaxFree);
@@ -498,9 +557,10 @@ function calculateMonth(year, month) {
   }
 
   const untaxedTotal = Math.round(tripAllowanceFree + extrasTaxFree);
-  const salaryNet = Math.max(0, (totalNet - untaxedTotal) - advanceNet);
+  const salaryNet = Math.max(0, workTaxableNet - advanceNet);
   const advancePreTax = Math.round(advanceNet / (1 - ndflRate));
-  const salaryPreTax = Math.max(0, Math.round(taxablePreTax) - advancePreTax);
+  const salaryPreTax = Math.max(0, Math.round(workTaxablePreTax) - advancePreTax);
+  const scholarship = getScholarshipForMonth(year, month);
 
   return {
     year, month, rfWorkdays, rfShortenedCount, dailyNorm, rfNormHours,
@@ -513,9 +573,10 @@ function calculateMonth(year, month) {
     compUsed, tripDays, tripAllowanceFree, tripAllowanceTaxable,
     overtimeHours, overtimePreTax, overtimeNet: overtimePreTax * (1 - ndflRate),
     overtimeH15, overtimeH20, overtimeH10, overtimeList,
-    weekendWorkPreTax, extras, extrasTaxablePreTax, extrasTaxFree, untaxedTotal,
+    weekendWorkPreTax, extras, extrasTaxablePreTax, extrasTaxFree, extrasPreTax, extrasNet, untaxedTotal,
     basePayPreTax, baseAfterDedPreTax, taxablePreTax, ndflAmount, totalPreTax, totalNet,
-    advanceDate, salaryDate, advanceNet, salaryNet, advancePreTax, salaryPreTax
+    advanceDate, salaryDate, advanceNet, salaryNet, advancePreTax, salaryPreTax,
+    scholarship
   };
 }
 

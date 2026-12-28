@@ -375,7 +375,8 @@ body {
   border-radius: 16px; padding: 10px 14px; margin-bottom: 8px;
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
-.numpad-val { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); word-break: break-all; line-height: 1.15; }
+.numpad-val { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); word-break: break-all; line-height: 1.15; border-radius: 10px; transition: background 0.12s ease, color 0.12s ease; }
+.numpad-val.is-selected { background: var(--primary-soft); color: var(--primary); padding: 1px 8px; }
 .numpad-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .numpad-unit { font-size: 14px; font-weight: 700; color: var(--text-muted); flex-shrink: 0; }
 .numpad-clear-inline { padding: 5px 10px; font-size: 11px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border); color: var(--text-muted); font-weight: 700; cursor: pointer; font-family: inherit; }
