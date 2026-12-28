@@ -386,16 +386,32 @@ function calculateMonth(year, month) {
     } else if (status === 'comp') {
       compUsed++;
       if (d <= 15 && scheduled) workedFirstHalf++;
+      if (s.payType === 'hourly' && scheduled) basePayPreTax += tInfo.netHours * hourlyRatePreTax;
       if (s.payType === 'shift' && scheduled) basePayPreTax += dailyRatePreTax;
     } else if (status === 'unpaid') {
       unpaidDays++;
-      if (scheduled) { absenceWorkDays++; if (s.payType === 'salary') unpaidDedPreTax += dailyRatePreTax; }
+      if (scheduled) {
+        absenceWorkDays++;
+        const dayPlanPay = s.payType === 'hourly' ? (tInfo.netHours * hourlyRatePreTax) : dailyRatePreTax;
+        if (s.payType !== 'salary') basePayPreTax += dayPlanPay;
+        unpaidDedPreTax += dayPlanPay;
+      }
     } else if (status === 'vacation') {
       vacationCalDays++;
-      if (scheduled) { absenceWorkDays++; vacationMissedWorkDays++; if (s.payType === 'salary') vacationDedPreTax += dailyRatePreTax; }
+      if (scheduled) {
+        absenceWorkDays++; vacationMissedWorkDays++;
+        const dayPlanPay = s.payType === 'hourly' ? (tInfo.netHours * hourlyRatePreTax) : dailyRatePreTax;
+        if (s.payType !== 'salary') basePayPreTax += dayPlanPay;
+        vacationDedPreTax += dayPlanPay;
+      }
     } else if (status === 'sick') {
       sickCalDays++;
-      if (scheduled) { absenceWorkDays++; sickMissedWorkDays++; if (s.payType === 'salary') sickDedPreTax += dailyRatePreTax; }
+      if (scheduled) {
+        absenceWorkDays++; sickMissedWorkDays++;
+        const dayPlanPay = s.payType === 'hourly' ? (tInfo.netHours * hourlyRatePreTax) : dailyRatePreTax;
+        if (s.payType !== 'salary') basePayPreTax += dayPlanPay;
+        sickDedPreTax += dayPlanPay;
+      }
     } else if (status === 'trip') {
       tripDays++;
       const allow = Math.max(0, parseNumberOrDefault(ov.tripAllowance, getDefaultTripAllowance(s.tripDailyAllowance)));

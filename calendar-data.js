@@ -41,7 +41,13 @@ const WEEKDAYS_MON = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 const JS_DOW_FROM_MON_IDX = [1, 2, 3, 4, 5, 6, 0];
 const MIN_YEAR = 2026, MAX_YEAR = 2027;
 
-const SECRET_PRO_KEY = 'ADMIN';
+// SHA-256 хеши ключей активации PRO (ключи сравниваются в ВЕРХНЕМ регистре без пробелов по краям)
+const PRO_KEY_HASHES = [
+  'e8a2bc66579133c4447f4819535af0f0b5083dd01af3e42c9208efa5aae900f9',
+  '57ab16103a18091e04a7ad59e6e98dcaa58e29419642ed16e54084f3c0e4f846',
+  'eee77f06c98ffce0d94cf931890977b1a5fb54a6bf73b5c7746fccef5d425770',
+  '5764fa50310cebbd6e18d301549a41bbc01a186fdaac7dfc8481a428da83c03d'
+];
 
 const PASTEL_COLORS = {
   work: '#818cf8', off: '#94a3b8', holiday: '#fb7185', trip: '#38bdf8',

@@ -1,4 +1,4 @@
-const APP_VERSION = '7.5.3';
+const APP_VERSION = '7.6.0';
 
 const HTML_ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 function escHtml(str) {
@@ -24,21 +24,20 @@ const DEFAULT_STATE = {
   viewYear: INITIAL_TODAY.year,
   viewMonth: INITIAL_TODAY.month,
   moneyDisplayMode: 'net',
-  tier: { mode: 'pro', source: 'Тест PRO' },
+  tier: { mode: 'free', source: 'Базовый тариф' },
   settings: {
     scheduleType: '5/2',
     customWorkDays: 2,
     customOffDays: 2,
     cycleStartDate: toDateStr(INITIAL_TODAY.year, INITIAL_TODAY.month, 1),
-    workStart: '08:00',
+    workStart: '09:00',
     workEnd: '17:00',
-    lunchMinutes: 45,
-    weekdayOverrides: {
-      5: { start: '08:00', end: '15:45', lunch: 45 }
-    },
+    lunchMinutes: 0,
+    weekdayOverrides: {},
     weeklyNorm: 40,
     payType: 'salary',
-    baseRate: 112500,
+    baseRate: 100000,
+    ratesByType: { salary: 100000, hourly: 600, shift: 5000 },
     inputMode: 'pretax',
     ndflRate: 13,
     advanceDay: 26,
@@ -89,7 +88,11 @@ function normalizeState(p) {
       ...pSettings,
       weekdayOverrides: isPlainObject(pSettings.weekdayOverrides)
         ? pSettings.weekdayOverrides
-        : structuredClone(DEFAULT_STATE.settings.weekdayOverrides)
+        : structuredClone(DEFAULT_STATE.settings.weekdayOverrides),
+      ratesByType: {
+        ...DEFAULT_STATE.settings.ratesByType,
+        ...(isPlainObject(pSettings.ratesByType) ? pSettings.ratesByType : {})
+      }
     },
     shiftTemplates: Array.isArray(p.shiftTemplates) ? p.shiftTemplates : structuredClone(DEFAULT_SHIFT_TEMPLATES),
     cellView: { ...DEFAULT_STATE.cellView, ...pCellView },
@@ -108,6 +111,13 @@ function normalizeState(p) {
   if (vy < MIN_YEAR) { vy = MIN_YEAR; vm = 0; }
   else if (vy > MAX_YEAR) { vy = MAX_YEAR; vm = 11; }
   else vm = Math.max(0, Math.min(11, Math.trunc(vm)));
+  const pt = ['salary', 'hourly', 'shift'].includes(merged.settings.payType) ? merged.settings.payType : 'salary';
+  merged.settings.payType = pt;
+  if (!isPlainObject(pSettings.ratesByType)) {
+    merged.settings.ratesByType[pt] = parseNumberOrDefault(merged.settings.baseRate, DEFAULT_STATE.settings.ratesByType[pt]);
+  } else {
+    merged.settings.baseRate = parseNumberOrDefault(merged.settings.ratesByType[pt], merged.settings.baseRate);
+  }
   merged.viewYear = vy;
   merged.viewMonth = vm;
   return merged;
@@ -818,27 +828,59 @@ function openHelp(topicKey) {
   );
 }
 
-function requirePro(featureName, onAllowed) {
-  if (isPro()) { onAllowed(); return; }
+async function sha256Hex(text) {
+  const data = new TextEncoder().encode(text);
+  const hashBuf = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function verifyProKey(rawKey) {
+  const clean = String(rawKey || '').trim().toUpperCase();
+  if (!clean) return { ok: false, reason: 'empty' };
+  if (!window.crypto || !window.crypto.subtle) return { ok: false, reason: 'no_crypto' };
+  const hash = await sha256Hex(clean);
+  return { ok: Array.isArray(PRO_KEY_HASHES) && PRO_KEY_HASHES.includes(hash), reason: 'checked' };
+}
+
+function openProKeyModal(featureName = '', onActivated = null) {
+  const desc = featureName
+    ? `<strong>«${escHtml(featureName)}»</strong> доступна в PRO-версии. Введите ключ активации.`
+    : `Введите ключ активации, чтобы открыть все функции PRO.`;
   showSubModal(
-    `<div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Функция PRO <span class="pro-badge">PRO</span></h3><button class="btn btn-ghost btn-sm" id="sm-x">✕</button></div>`,
-    `<p class="text-sm text-muted" style="margin:0 0 12px;"><strong>«${escHtml(featureName)}»</strong> доступна в PRO-версии. Введите ключ доступа или включите тест-режим.</p>
+    `<div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Активация PRO <span class="pro-badge">PRO</span></h3><button class="btn btn-ghost btn-sm" id="sm-x">✕</button></div>`,
+    `<p class="text-sm text-muted" style="margin:0 0 12px;">${desc}</p>
      <div class="stack">
-       <input id="pro-key-inp" type="text" enterkeyhint="done" class="input" placeholder="Введите ключ доступа" autocomplete="off" />
+       <input id="pro-key-inp" type="text" enterkeyhint="done" class="input" placeholder="Введите ключ активации" autocomplete="off" />
        <button id="pro-key-ok" class="btn btn-primary btn-full">Активировать</button>
-       <button id="pro-test-on" class="btn btn-soft btn-full">🧪 Тест: включить PRO</button>
      </div>`,
     '',
     () => {
       document.getElementById('sm-x').onclick = closeSubModal;
-      document.getElementById('pro-key-ok').onclick = () => {
-        const v = (document.getElementById('pro-key-inp').value || '').trim().toUpperCase();
-        if (v === SECRET_PRO_KEY) { state.tier = { mode: 'pro', source: 'Ключ доступа' }; saveState(); closeSubModal(); render(); showToast('PRO активирован!'); }
-        else showToast('Неверный ключ доступа');
+      const inp = document.getElementById('pro-key-inp');
+      const submit = async () => {
+        const res = await verifyProKey(inp.value);
+        if (res.ok) {
+          state.tier = { mode: 'pro', source: 'Ключ доступа' };
+          saveState();
+          closeSubModal();
+          render();
+          showToast('PRO активирован!');
+          if (typeof onActivated === 'function') onActivated();
+        } else if (res.reason === 'no_crypto') {
+          showToast('Проверка ключа доступна только по HTTPS');
+        } else {
+          showToast('Неверный ключ активации');
+        }
       };
-      document.getElementById('pro-test-on').onclick = () => { state.tier = { mode: 'pro', source: 'Тест PRO' }; saveState(); closeSubModal(); render(); showToast('Включён тест-режим PRO'); };
+      document.getElementById('pro-key-ok').onclick = submit;
+      inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
     }
   );
+}
+
+function requirePro(featureName, onAllowed) {
+  if (isPro()) { onAllowed(); return; }
+  openProKeyModal(featureName, onAllowed);
 }
 
 // =========================================================================
@@ -1292,7 +1334,7 @@ function renderMoneyTab() {
       ${calc.unpaidDays > 0 ? `<div class="row-between text-sm"><span class="text-amber">За свой счёт (${calc.unpaidDays} дн.)</span><span class="font-bold text-amber">−${formatMoney(calc.unpaidDedPreTax * ndflMult)}</span></div>` : ''}
       ${calc.vacationCalDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Отпуск: вычет (${calc.vacationMissedWorkDays} раб. дн.)</span><span class="font-bold text-rose">−${formatMoney(calc.vacationDedPreTax * ndflMult)}</span></div><div class="row-between text-sm"><span class="text-emerald">Отпускные (оценка, ${calc.vacationCalDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.vacationPayPreTax * ndflMult)}</span></div>` : ''}
       ${calc.sickCalDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Больничный: вычет (${calc.sickMissedWorkDays} раб. дн.)</span><span class="font-bold text-rose">−${formatMoney(calc.sickDedPreTax * ndflMult)}</span></div><div class="row-between text-sm"><span class="text-emerald">Больничный (оценка 80%, ${calc.sickCalDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.sickPayPreTax * ndflMult)}</span></div>` : ''}
-      ${calc.compUsed > 0 ? `<div class="row-between text-xs text-muted" style="background:var(--surface-2);padding:7px 10px;border-radius:10px;"><span>Отгулы (${calc.compUsed} дн.)</span><span class="font-bold text-emerald">Оклад не уменьшается (ТК РФ)</span></div>` : ''}
+      ${calc.compUsed > 0 ? `<div class="row-between text-xs text-muted" style="background:var(--surface-2);padding:7px 10px;border-radius:10px;"><span>Отгулы (${calc.compUsed} дн.)</span><span class="font-bold text-emerald">${state.settings.payType === 'salary' ? 'Оклад не уменьшается (ТК РФ)' : 'Оплата не уменьшается'}</span></div>` : ''}
       ${calc.weekendWorkPreTax > 0 ? `<div class="row-between text-sm"><span class="text-muted">Выходы в выходные</span><span class="font-bold text-emerald">+${formatMoney(calc.weekendWorkPreTax * ndflMult)}</span></div>` : ''}
       ${calc.tripDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Командировочные суточные (${calc.tripDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.tripAllowanceFree + calc.tripAllowanceTaxable * ndflMult)}</span></div>` : ''}
     </div>
@@ -1336,7 +1378,7 @@ function renderMoneyTab() {
     <!-- Премии и компенсации (PRO) -->
     <div class="card stack">
       <div class="card-title" style="margin-bottom:0;">
-        <span>Премии и компенсации${!isPro() ? '<span class="pro-badge">PRO</span>' : ''}</span>
+        <span>Премии и компенсации${!isPro() ? '<button type="button" class="pro-badge pro-badge-btn" data-open-pro="Премии и компенсации">PRO</button>' : ''}</span>
         <button id="btn-add-extra" class="btn btn-soft btn-sm">+ Добавить</button>
       </div>
       ${calc.extras.length ? calc.extras.map(ex => {
@@ -1360,7 +1402,7 @@ function renderMoneyTab() {
     <!-- Двойная сверка План / Факт (через NumPad!) -->
     <div class="card stack">
       <div class="card-title" style="margin-bottom:0;">
-        <span class="title-left">Сверка План / Факт <button class="help-btn" data-help="reconciliation">?</button>${!isPro() ? '<span class="pro-badge">PRO</span>' : ''}</span>
+        <span class="title-left">Сверка План / Факт <button class="help-btn" data-help="reconciliation">?</button>${!isPro() ? '<button type="button" class="pro-badge pro-badge-btn" data-open-pro="Сверка План / Факт">PRO</button>' : ''}</span>
         ${diffBadge(totalDiff)}
       </div>
       <div class="list-item" style="flex-direction:column;align-items:stretch;gap:6px;">
@@ -1769,7 +1811,7 @@ function renderTrackingTab() {
     <div class="card stack">
       <div class="row-between">
         <div>
-          <div class="card-title" style="margin-bottom:2px;"><span class="title-left">Командировки <button class="help-btn" data-help="business_trip">?</button>${!isPro() ? '<span class="pro-badge">PRO</span>' : ''}</span></div>
+          <div class="card-title" style="margin-bottom:2px;"><span class="title-left">Командировки <button class="help-btn" data-help="business_trip">?</button>${!isPro() ? '<button type="button" class="pro-badge pro-badge-btn" data-open-pro="Командировки и суточные">PRO</button>' : ''}</span></div>
           <div class="text-xs text-muted">Поездок: ${trips.length} • Суточные: ${formatMoney(totalAllowance)}</div>
         </div>
         <button id="btn-quick-trip" class="btn btn-soft btn-sm">+ Добавить поездку</button>
@@ -2647,13 +2689,12 @@ function renderSettingsTab() {
     <div class="card stack">
       <div class="row-between">
         <div><div class="card-title" style="margin-bottom:2px;">Тариф и доступ</div><div class="text-xs text-muted">Статус: <strong>${isPro() ? 'PRO' : 'Free'}</strong></div></div>
-        <span class="tier-pill ${isPro() ? 'pro' : 'free'}">${isPro() ? 'PRO' : 'FREE'}</span>
+        <button type="button" class="tier-pill ${isPro() ? 'pro' : 'free'}" ${!isPro() ? 'data-open-pro=""' : ''}>${isPro() ? 'PRO' : 'FREE'}</button>
       </div>
       <div style="display:flex;gap:6px;">
-        <input id="set-pro-key" type="text" enterkeyhint="done" class="input" placeholder="Введите ключ доступа" autocomplete="off" />
+        <input id="set-pro-key" type="text" enterkeyhint="done" class="input" placeholder="Введите ключ активации" autocomplete="off" />
         <button id="btn-activate-key" class="btn btn-primary" style="flex-shrink:0;">Активировать</button>
       </div>
-      <button id="btn-toggle-tier" class="btn btn-soft btn-full">🧪 Тест: Free ↔ PRO</button>
     </div>
 
     <!-- Календарь РФ и Бэкап -->
@@ -2755,6 +2796,8 @@ function render() {
   const pill = document.getElementById('btn-tier-pill');
   pill.textContent = isPro() ? 'PRO' : 'FREE';
   pill.className = `tier-pill ${isPro() ? 'pro' : 'free'}`;
+  const hdrBrand = document.getElementById('btn-brand-settings');
+  if (hdrBrand) hdrBrand.title = isPro() ? 'Открыть настройки' : 'Активировать PRO';
 
   document.getElementById('btn-add-period').classList.toggle('hidden', state.activeTab !== 'calendar');
   const schLabel = state.settings.scheduleType === 'custom' ? 'Свой' : state.settings.scheduleType;
@@ -2778,6 +2821,9 @@ function render() {
 
 function bindEvents() {
   document.querySelectorAll('#main [data-help]').forEach(b => { b.onclick = () => openHelp(b.dataset.help); });
+  document.querySelectorAll('#main [data-open-pro]').forEach(b => {
+    b.onclick = e => { e.stopPropagation(); openProKeyModal(b.dataset.openPro || ''); };
+  });
 
   const prev = document.getElementById('cal-prev'), next = document.getElementById('cal-next');
   if (prev) prev.onclick = goPrevMonth;
@@ -2931,7 +2977,18 @@ function bindEvents() {
     };
   });
   document.querySelectorAll('[data-del-tpl]').forEach(b => { b.onclick = () => { state.shiftTemplates = state.shiftTemplates.filter(x => x.id !== b.dataset.delTpl); saveState(); render(); showToast('Шаблон удалён'); }; });
-  document.querySelectorAll('[data-pay]').forEach(b => { b.onclick = () => { state.settings.payType = b.dataset.pay; saveState(); render(); }; });
+  document.querySelectorAll('[data-pay]').forEach(b => {
+    b.onclick = () => {
+      const prevType = state.settings.payType || 'salary';
+      const nextType = b.dataset.pay;
+      if (prevType === nextType) return;
+      if (!isPlainObject(state.settings.ratesByType)) state.settings.ratesByType = { ...DEFAULT_STATE.settings.ratesByType };
+      state.settings.ratesByType[prevType] = parseNumberOrDefault(state.settings.baseRate, 0);
+      state.settings.payType = nextType;
+      state.settings.baseRate = parseNumberOrDefault(state.settings.ratesByType[nextType], DEFAULT_STATE.settings.ratesByType[nextType] ?? 0);
+      saveState(); render();
+    };
+  });
   document.querySelectorAll('[data-inmode]').forEach(b => { b.onclick = () => { state.settings.inputMode = b.dataset.inmode; saveState(); render(); }; });
   document.querySelectorAll('[data-advmode]').forEach(b => { b.onclick = () => { state.settings.advanceMode = b.dataset.advmode; saveState(); render(); }; });
   document.querySelectorAll('[data-advpct]').forEach(b => { b.onclick = () => { state.settings.advancePercent = Number(b.dataset.advpct); saveState(); render(); }; });
@@ -2943,7 +3000,16 @@ function bindEvents() {
   bindNumBtn('s-cw-btn', 'Рабочих дней в цикле', 'дн.', 'customWorkDays', { min: 1, max: 30 });
   bindNumBtn('s-co-btn', 'Выходных дней в цикле', 'дн.', 'customOffDays', { min: 1, max: 30 });
   bindNumBtn('s-lunch-btn', 'Длительность обеда', 'мин', 'lunchMinutes', { min: 0, max: 240 });
-  bindNumBtn('s-rate-btn', 'Оклад / ставка', '₽', 'baseRate', { min: 0 });
+  const rateBtn = document.getElementById('s-rate-btn');
+  if (rateBtn) rateBtn.onclick = () => openNumPad({
+    title: 'Оклад / ставка', unit: '₽', value: state.settings.baseRate, min: 0,
+    onConfirm: v => {
+      state.settings.baseRate = v;
+      if (!isPlainObject(state.settings.ratesByType)) state.settings.ratesByType = { ...DEFAULT_STATE.settings.ratesByType };
+      state.settings.ratesByType[state.settings.payType || 'salary'] = v;
+      saveState(); render();
+    }
+  });
   bindNumBtn('s-ndfl-btn', 'Ставка НДФЛ', '%', 'ndflRate', { min: 0, max: 50 });
   bindNumBtn('s-advpct-btn', 'Свой процент аванса', '%', 'advancePercent', { min: 1, max: 99 });
   bindNumBtn('s-advfix-btn', 'Фиксированный аванс', '₽', 'advanceFixedAmount', { min: 0 });
@@ -2960,17 +3026,17 @@ function bindEvents() {
   if (swAuto) swAuto.onclick = () => { state.settings.autoShiftPayouts = !state.settings.autoShiftPayouts; saveState(); render(); };
 
   const btnActKey = document.getElementById('btn-activate-key');
-  if (btnActKey) btnActKey.onclick = () => {
-    const val = (document.getElementById('set-pro-key').value || '').trim().toUpperCase();
-    if (val === SECRET_PRO_KEY) { state.tier = { mode: 'pro', source: 'Ключ доступа' }; saveState(); render(); showToast('PRO активирован!'); }
-    else showToast('Неверный ключ доступа');
-  };
-  const btnTogTier = document.getElementById('btn-toggle-tier');
-  if (btnTogTier) btnTogTier.onclick = () => {
-    state.tier.mode = isPro() ? 'free' : 'pro';
-    state.tier.source = isPro() ? 'Тест PRO' : 'Базовый тариф';
-    saveState(); render(); showToast(`Режим: ${isPro() ? 'PRO' : 'Free'}`);
-  };
+  const setProKeyInp = document.getElementById('set-pro-key');
+  if (btnActKey && setProKeyInp) {
+    const activateFromSettings = async () => {
+      const res = await verifyProKey(setProKeyInp.value);
+      if (res.ok) { state.tier = { mode: 'pro', source: 'Ключ доступа' }; saveState(); render(); showToast('PRO активирован!'); }
+      else if (res.reason === 'no_crypto') showToast('Проверка ключа доступна только по HTTPS');
+      else showToast('Неверный ключ активации');
+    };
+    btnActKey.onclick = activateFromSettings;
+    setProKeyInp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); activateFromSettings(); } };
+  }
 
   const btnExp = document.getElementById('btn-export');
   if (btnExp) btnExp.onclick = () => requirePro('Экспорт бэкапа JSON', () => {
@@ -3020,13 +3086,18 @@ function bindEvents() {
 document.getElementById('btn-theme-toggle').onclick = toggleTheme;
 document.querySelectorAll('.nav-btn').forEach(b => { b.onclick = () => { state.activeTab = b.dataset.tab; saveState(); render(); }; });
 document.getElementById('btn-add-period').onclick = () => openDayModal(toDateStr(state.viewYear, state.viewMonth, 1), true);
-const openSettingsFromHeader = () => { state.activeTab = 'settings'; saveState(); render(); };
+const handleHeaderBrandTap = () => {
+  if (!isPro()) { openProKeyModal(); return; }
+  state.activeTab = 'settings'; saveState(); render();
+};
 const brandBtn = document.getElementById('btn-brand-settings');
 if (brandBtn) {
-  brandBtn.onclick = openSettingsFromHeader;
-  brandBtn.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSettingsFromHeader(); } };
-} else {
-  document.getElementById('btn-tier-pill').onclick = openSettingsFromHeader;
+  brandBtn.onclick = handleHeaderBrandTap;
+  brandBtn.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleHeaderBrandTap(); } };
+}
+const tierPillBtn = document.getElementById('btn-tier-pill');
+if (tierPillBtn) {
+  tierPillBtn.onclick = e => { e.stopPropagation(); handleHeaderBrandTap(); };
 }
 
 document.title = `Смена+ v${APP_VERSION} — График, ЗП, переработки и отгулы`;

@@ -100,6 +100,11 @@ body {
   background: linear-gradient(135deg, #f59e0b, #d97706); color: #fff;
   vertical-align: middle; margin-left: 4px;
 }
+.pro-badge-btn {
+  border: none; cursor: pointer; font-family: inherit;
+  transition: transform 0.12s ease;
+}
+.pro-badge-btn:active { transform: scale(0.92); }
 
 .icon-btn {
   width: 34px; height: 34px; border-radius: 12px; border: 1px solid var(--border);
