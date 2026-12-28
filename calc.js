@@ -340,7 +340,7 @@ function calculateMonth(year, month) {
   const dailyRateNet = dailyRatePreTax * (1 - ndflRate);
   const hourlyRateNet = hourlyRatePreTax * (1 - ndflRate);
 
-  let workedDays = 0, workedHours = 0, workedFirstHalf = 0;
+  let workedDays = 0, workedHours = 0, workedFirstHalf = 0, advanceFirstHalfPreTax = 0;
   let absenceWorkDays = 0; // БС + отпуск + больничный (для пересчёта премии)
   let basePayPreTax = s.payType === 'salary' ? preTaxBase : 0;
   let unpaidDays = 0, unpaidDedPreTax = 0;
@@ -363,7 +363,10 @@ function calculateMonth(year, month) {
 
     if (status === 'work') {
       workedDays++; workedHours += tInfo.netHours;
-      if (d <= 15) workedFirstHalf++;
+      if (d <= 15) {
+        workedFirstHalf++;
+        advanceFirstHalfPreTax += s.payType === 'hourly' ? (tInfo.netHours * hourlyRatePreTax) : dailyRatePreTax;
+      }
       if (s.payType === 'hourly') basePayPreTax += tInfo.netHours * hourlyRatePreTax;
       if (s.payType === 'shift') basePayPreTax += dailyRatePreTax;
     } else if (status === 'custom_shift') {
@@ -373,19 +376,26 @@ function calculateMonth(year, month) {
       workedDays++; workedHours += csNetHours;
       if (d <= 15) workedFirstHalf += (scheduled && tInfo.netHours > 0) ? Math.min(1, csNetHours / tInfo.netHours) : 1;
       if (s.payType === 'salary') {
-        if (ov.customPayMode !== 'full') {
-          const planH = scheduled ? tInfo.netHours : 0;
-          customShiftAdjPreTax += (csNetHours - planH) * hourlyRatePreTax;
-        }
+        const planH = scheduled ? tInfo.netHours : 0;
+        const adj = ov.customPayMode !== 'full' ? (csNetHours - planH) * hourlyRatePreTax : 0;
+        customShiftAdjPreTax += adj;
+        if (d <= 15) advanceFirstHalfPreTax += (scheduled ? dailyRatePreTax : 0) + adj;
       } else if (s.payType === 'hourly') {
-        basePayPreTax += csNetHours * hourlyRatePreTax;
+        const dayPay = csNetHours * hourlyRatePreTax;
+        basePayPreTax += dayPay;
+        if (d <= 15) advanceFirstHalfPreTax += dayPay;
       } else {
         const frac = tInfo.netHours > 0 ? (csNetHours / tInfo.netHours) : 1;
-        basePayPreTax += dailyRatePreTax * (ov.customPayMode === 'full' ? 1 : frac);
+        const dayPay = dailyRatePreTax * (ov.customPayMode === 'full' ? 1 : frac);
+        basePayPreTax += dayPay;
+        if (d <= 15) advanceFirstHalfPreTax += dayPay;
       }
     } else if (status === 'comp') {
       compUsed++;
-      if (d <= 15 && scheduled) workedFirstHalf++;
+      if (d <= 15 && scheduled) {
+        workedFirstHalf++;
+        advanceFirstHalfPreTax += s.payType === 'hourly' ? (tInfo.netHours * hourlyRatePreTax) : dailyRatePreTax;
+      }
       if (s.payType === 'hourly' && scheduled) basePayPreTax += tInfo.netHours * hourlyRatePreTax;
       if (s.payType === 'shift' && scheduled) basePayPreTax += dailyRatePreTax;
     } else if (status === 'unpaid') {
@@ -419,7 +429,10 @@ function calculateMonth(year, month) {
       tripAllowanceTaxable += Math.max(0, allow - 700);
       if (scheduled) {
         workedDays++; workedHours += tInfo.netHours;
-        if (d <= 15) workedFirstHalf++;
+        if (d <= 15) {
+          workedFirstHalf++;
+          advanceFirstHalfPreTax += s.payType === 'hourly' ? (tInfo.netHours * hourlyRatePreTax) : dailyRatePreTax;
+        }
         if (s.payType === 'hourly') basePayPreTax += tInfo.netHours * hourlyRatePreTax;
         if (s.payType === 'shift') basePayPreTax += dailyRatePreTax;
       } else if (ov.tripWeekendPay === '2x' || ov.tripWeekendPay === '1x_comp') {
@@ -476,7 +489,7 @@ function calculateMonth(year, month) {
   const baseNet = Math.round(baseAfterDedPreTax * (1 - ndflRate));
   let advanceNet = 0;
   if (s.advanceMode === 'days') {
-    advanceNet = Math.round((baseAfterDedPreTax / denomDays) * workedFirstHalf * (1 - ndflRate));
+    advanceNet = Math.min(baseNet, Math.round(Math.max(0, advanceFirstHalfPreTax) * (1 - ndflRate)));
   } else if (s.advanceMode === 'percent') {
     const pct = Math.max(1, Math.min(99, Number(s.advancePercent) || 50)) / 100;
     advanceNet = Math.round(baseNet * pct);

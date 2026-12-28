@@ -1,4 +1,4 @@
-const APP_VERSION = '7.6.1';
+const APP_VERSION = '7.6.2';
 
 const HTML_ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 function escHtml(str) {
