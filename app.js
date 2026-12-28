@@ -1,4 +1,4 @@
-const APP_VERSION = '7.6.3';
+const APP_VERSION = '7.6.4';
 
 const HTML_ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 function escHtml(str) {
@@ -1080,7 +1080,8 @@ function buildDayCellHtml(ds, isNextMonth, payoutMap, forceStatus = null) {
     else if (cv.timeMode === 'range') timeHtml = `<span class="day-time" style="color:${accent};">${tInfo.rangeCompact}</span>`;
   }
 
-  const payPill = (cv.showPayouts && pBadges.length) ? `<div class="day-pay-pill" style="background:${hexToRgba(c.payout, 0.2)};color:${c.payout};">${pBadges[0]}</div>` : '';
+  const payPillLongClass = (pBadges.length && pBadges[0].length >= 9) ? ' is-long' : '';
+  const payPill = (cv.showPayouts && pBadges.length) ? `<div class="day-pay-pill${payPillLongClass}" style="background:${hexToRgba(c.payout, 0.2)};color:${c.payout};">${pBadges[0]}</div>` : '';
   const shortBadge = (rf.isShortened && status === 'work') ? `<span class="day-short-badge" style="background:${hexToRgba(c.work, 0.18)};color:${accent};">−1ч</span>` : '';
   const hasNote = !!(ov.note || '').trim();
   const noteDot = hasNote ? `<span class="day-note-dot" style="background:${accent};" title="${escHtml(ov.note.trim())}"></span>` : '';
@@ -1428,6 +1429,21 @@ function renderMoneyTab() {
         </div>
       </div>
 
+      ${calc.extras.length ? `
+        <div class="list-item" style="flex-direction:column;align-items:stretch;gap:5px;padding:9px 11px;">
+          <div class="row-between">
+            <span class="text-xs font-bold">Компенсации и премии</span>
+            <span class="text-xs font-extrabold text-emerald">+${formatMoney(isNet ? calc.extrasNet : calc.extrasPreTax)}</span>
+          </div>
+          ${calc.extras.map(ex => `
+            <div class="row-between text-xs text-muted" style="gap:8px;">
+              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(ex.label)}${ex.comment ? ` — ${escHtml(ex.comment)}` : ''} (${formatRuDate(ex.resolvedDate)})</span>
+              <span class="font-bold" style="color:var(--text);flex-shrink:0;">+${formatMoney(isNet ? ex.net : ex.preTax)}</span>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+
       ${calc.scholarship.enabled ? `
         <div class="list-item" style="padding:9px 11px;">
           <div style="min-width:0;">
@@ -1439,24 +1455,12 @@ function renderMoneyTab() {
       ` : ''}
     </div>
 
+    <!-- Выплаты (Аванс, Зарплата, Премии и компенсации, Стипендия) -->
     <div class="card stack">
-      <div class="grid-2">
-        <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;">
-          <div class="row-between" style="width:100%;"><span class="text-xs text-muted">1 рабочий день</span><button class="help-btn" data-help="day_cost">?</button></div>
-          <span class="font-extrabold text-emerald">${formatMoney(calc.dailyRateNet)} <span class="text-xs" style="font-weight:600;">на руки</span></span>
-          <span class="text-xs text-muted">${formatMoney(calc.dailyRatePreTax)} до НДФЛ</span>
-        </div>
-        <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;">
-          <div class="row-between" style="width:100%;"><span class="text-xs text-muted">1 рабочий час</span><button class="help-btn" data-help="hour_cost">?</button></div>
-          <span class="font-extrabold text-emerald">${formatMoney(calc.hourlyRateNet)} <span class="text-xs" style="font-weight:600;">на руки</span></span>
-          <span class="text-xs text-muted">${formatMoney(calc.hourlyRatePreTax)} до НДФЛ</span>
-        </div>
+      <div class="card-title" style="margin-bottom:0;">
+        <span class="title-left">Выплаты <button class="help-btn" data-help="payout_scheme">?</button>${!isPro() ? '<button type="button" class="pro-badge pro-badge-btn" data-open-pro="Премии и компенсации">PRO</button>' : ''}</span>
+        <button id="btn-add-extra" class="btn btn-soft btn-sm">+ Добавить</button>
       </div>
-    </div>
-
-    <!-- Выплаты -->
-    <div class="card stack">
-      <div class="card-title" style="margin-bottom:0;"><span class="title-left">Выплаты <button class="help-btn" data-help="payout_scheme">?</button></span></div>
       <div class="list-item">
         <div>
           <div class="font-bold">1. Аванс • ${formatRuDate(calc.advanceDate.actualStr)}</div>
@@ -1478,25 +1482,26 @@ function renderMoneyTab() {
         </div>
       </div>
       ${calc.extras.map((ex, idx) => {
-        const taxShort = ex.taxMode === 'none' ? 'без НДФЛ' : (ex.taxMode === 'partial' ? 'частичный НДФЛ' : 'с НДФЛ');
+        const taxShort = ex.taxMode === 'none' ? 'без НДФЛ' : (ex.taxMode === 'partial' ? `частичный НДФЛ (без налога ${formatMoney(ex.taxFree)})` : 'с НДФЛ');
         const prShort = ex.ratio < 0.999 ? ` • ${Math.round(ex.ratio * 100)}%` : '';
         return `
-          <div class="list-item">
+          <div class="list-item" style="padding:9px 10px;">
             <button type="button" data-edit-extra="${escHtml(ex.id)}" style="flex:1;min-width:0;border:none;background:transparent;padding:0;cursor:pointer;font-family:inherit;text-align:left;">
-              <div class="font-bold" style="color:var(--text);">${idx + 3}. ${escHtml(ex.label)} • ${formatRuDate(ex.resolvedDate)}</div>
-              <div class="text-xs text-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${ex.comment ? `${escHtml(ex.comment)} • ` : ''}${taxShort}${prShort}</div>
+              <div class="font-bold text-sm" style="color:var(--text);">${idx + 3}. ${escHtml(ex.label)}${ex.comment ? ` — ${escHtml(ex.comment)}` : ''}</div>
+              <div class="text-xs text-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${formatRuDate(ex.resolvedDate)} • ${taxShort}${prShort}</div>
             </button>
             <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
               <span class="font-extrabold text-emerald">+${formatMoney(isNet ? ex.net : ex.preTax)}</span>
               <button type="button" data-edit-extra="${escHtml(ex.id)}" class="btn btn-soft btn-sm" title="Редактировать">✎</button>
+              <button type="button" data-del-extra="${escHtml(ex.id)}" class="btn btn-danger btn-sm" title="Удалить">✕</button>
             </div>
           </div>
         `;
       }).join('')}
       ${calc.scholarship.enabled ? `
-        <div class="list-item">
+        <div class="list-item" style="padding:9px 10px;">
           <button type="button" data-edit-scholarship="1" style="flex:1;min-width:0;border:none;background:transparent;padding:0;cursor:pointer;font-family:inherit;text-align:left;">
-            <div class="font-bold" style="color:var(--text);">🎓 Стипендия • ${formatRuDate(calc.scholarship.date.actualStr)}</div>
+            <div class="font-bold text-sm" style="color:var(--text);">🎓 Стипендия • ${formatRuDate(calc.scholarship.date.actualStr)}</div>
             <div class="text-xs text-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Без НДФЛ${calc.scholarship.isOverride ? ' • изменена на этот месяц' : ''}${calc.scholarship.note ? ` (${escHtml(calc.scholarship.note)})` : (calc.scholarship.date.shifted ? ` • перенос с ${formatRuDate(calc.scholarship.date.originalStr)}` : '')}</div>
           </button>
           <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
@@ -1505,19 +1510,6 @@ function renderMoneyTab() {
           </div>
         </div>
       ` : ''}
-    </div>
-
-    <!-- Детализация -->
-    <div class="card stack" style="gap:8px;">
-      <div class="card-title" style="margin-bottom:2px;">Детализация расчёта</div>
-      <div class="row-between text-sm"><span class="text-muted">Базовый оклад / ставка</span><span class="font-bold">${formatMoney(calc.basePayPreTax * ndflMult)}</span></div>
-      ${calc.customShiftAdjPreTax !== 0 ? `<div class="row-between text-sm"><span class="text-primary">Неполные / свои смены (${calc.customShiftCount} дн.)</span><span class="font-bold ${calc.customShiftAdjPreTax > 0 ? 'text-emerald' : 'text-amber'}">${calc.customShiftAdjPreTax > 0 ? '+' : ''}${formatMoney(calc.customShiftAdjPreTax * ndflMult)}</span></div>` : ''}
-      ${calc.unpaidDays > 0 ? `<div class="row-between text-sm"><span class="text-amber">За свой счёт (${calc.unpaidDays} дн.)</span><span class="font-bold text-amber">−${formatMoney(calc.unpaidDedPreTax * ndflMult)}</span></div>` : ''}
-      ${calc.vacationCalDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Отпуск: вычет (${calc.vacationMissedWorkDays} раб. дн.)</span><span class="font-bold text-rose">−${formatMoney(calc.vacationDedPreTax * ndflMult)}</span></div><div class="row-between text-sm"><span class="text-emerald">Отпускные (оценка, ${calc.vacationCalDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.vacationPayPreTax * ndflMult)}</span></div>` : ''}
-      ${calc.sickCalDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Больничный: вычет (${calc.sickMissedWorkDays} раб. дн.)</span><span class="font-bold text-rose">−${formatMoney(calc.sickDedPreTax * ndflMult)}</span></div><div class="row-between text-sm"><span class="text-emerald">Больничный (оценка 80%, ${calc.sickCalDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.sickPayPreTax * ndflMult)}</span></div>` : ''}
-      ${calc.compUsed > 0 ? `<div class="row-between text-xs text-muted" style="background:var(--surface-2);padding:7px 10px;border-radius:10px;"><span>Отгулы (${calc.compUsed} дн.)</span><span class="font-bold text-emerald">${state.settings.payType === 'salary' ? 'Оклад не уменьшается (ТК РФ)' : 'Оплата не уменьшается'}</span></div>` : ''}
-      ${calc.weekendWorkPreTax > 0 ? `<div class="row-between text-sm"><span class="text-muted">Выходы в выходные</span><span class="font-bold text-emerald">+${formatMoney(calc.weekendWorkPreTax * ndflMult)}</span></div>` : ''}
-      ${calc.tripDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Командировочные суточные (${calc.tripDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.tripAllowanceFree + calc.tripAllowanceTaxable * ndflMult)}</span></div>` : ''}
     </div>
 
     <!-- Переработки -->
@@ -1557,29 +1549,33 @@ function renderMoneyTab() {
       ` : `<div class="text-xs text-muted" style="text-align:center;">Переработок нет. Нажми «+ Добавить» или отметь часы в календаре.</div>`}
     </div>
 
-    <!-- Премии и компенсации (PRO) -->
+    <!-- Ставка дня и часа -->
     <div class="card stack">
-      <div class="card-title" style="margin-bottom:0;">
-        <span>Премии и компенсации${!isPro() ? '<button type="button" class="pro-badge pro-badge-btn" data-open-pro="Премии и компенсации">PRO</button>' : ''}</span>
-        <button id="btn-add-extra" class="btn btn-soft btn-sm">+ Добавить</button>
+      <div class="grid-2">
+        <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;">
+          <div class="row-between" style="width:100%;"><span class="text-xs text-muted">1 рабочий день</span><button class="help-btn" data-help="day_cost">?</button></div>
+          <span class="font-extrabold text-emerald">${formatMoney(calc.dailyRateNet)} <span class="text-xs" style="font-weight:600;">на руки</span></span>
+          <span class="text-xs text-muted">${formatMoney(calc.dailyRatePreTax)} до НДФЛ</span>
+        </div>
+        <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;">
+          <div class="row-between" style="width:100%;"><span class="text-xs text-muted">1 рабочий час</span><button class="help-btn" data-help="hour_cost">?</button></div>
+          <span class="font-extrabold text-emerald">${formatMoney(calc.hourlyRateNet)} <span class="text-xs" style="font-weight:600;">на руки</span></span>
+          <span class="text-xs text-muted">${formatMoney(calc.hourlyRatePreTax)} до НДФЛ</span>
+        </div>
       </div>
-      ${calc.extras.length ? calc.extras.map(ex => {
-        const taxLbl = ex.taxMode === 'none' ? 'без НДФЛ' : (ex.taxMode === 'partial' ? `частичный НДФЛ (без налога ${formatMoney(ex.taxFree)})` : 'с НДФЛ');
-        const prLbl = ex.ratio < 0.999 ? ` • пересчёт ${Math.round(ex.ratio * 100)}%` : '';
-        return `
-          <div class="list-item" style="padding:9px 10px;">
-            <button type="button" data-edit-extra="${escHtml(ex.id)}" style="flex:1;min-width:0;border:none;background:transparent;padding:0;cursor:pointer;font-family:inherit;text-align:left;">
-              <div class="font-bold text-sm" style="color:var(--text);">${escHtml(ex.label)}${ex.comment ? ` — ${escHtml(ex.comment)}` : ''}</div>
-              <div class="text-xs text-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${formatRuDate(ex.resolvedDate)} • ${taxLbl}${prLbl}</div>
-            </button>
-            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-              <span class="font-bold text-emerald">+${formatMoney(isNet ? ex.net : ex.preTax)}</span>
-              <button type="button" data-edit-extra="${escHtml(ex.id)}" class="btn btn-soft btn-sm" title="Редактировать">✎</button>
-              <button type="button" data-del-extra="${escHtml(ex.id)}" class="btn btn-danger btn-sm" title="Удалить">✕</button>
-            </div>
-          </div>
-        `;
-      }).join('') : `<div class="text-xs text-muted" style="text-align:center;">В этом месяце нет премий или компенсаций.</div>`}
+    </div>
+
+    <!-- Детализация -->
+    <div class="card stack" style="gap:8px;">
+      <div class="card-title" style="margin-bottom:2px;">Детализация расчёта</div>
+      <div class="row-between text-sm"><span class="text-muted">Базовый оклад / ставка</span><span class="font-bold">${formatMoney(calc.basePayPreTax * ndflMult)}</span></div>
+      ${calc.customShiftAdjPreTax !== 0 ? `<div class="row-between text-sm"><span class="text-primary">Неполные / свои смены (${calc.customShiftCount} дн.)</span><span class="font-bold ${calc.customShiftAdjPreTax > 0 ? 'text-emerald' : 'text-amber'}">${calc.customShiftAdjPreTax > 0 ? '+' : ''}${formatMoney(calc.customShiftAdjPreTax * ndflMult)}</span></div>` : ''}
+      ${calc.unpaidDays > 0 ? `<div class="row-between text-sm"><span class="text-amber">За свой счёт (${calc.unpaidDays} дн.)</span><span class="font-bold text-amber">−${formatMoney(calc.unpaidDedPreTax * ndflMult)}</span></div>` : ''}
+      ${calc.vacationCalDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Отпуск: вычет (${calc.vacationMissedWorkDays} раб. дн.)</span><span class="font-bold text-rose">−${formatMoney(calc.vacationDedPreTax * ndflMult)}</span></div><div class="row-between text-sm"><span class="text-emerald">Отпускные (оценка, ${calc.vacationCalDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.vacationPayPreTax * ndflMult)}</span></div>` : ''}
+      ${calc.sickCalDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Больничный: вычет (${calc.sickMissedWorkDays} раб. дн.)</span><span class="font-bold text-rose">−${formatMoney(calc.sickDedPreTax * ndflMult)}</span></div><div class="row-between text-sm"><span class="text-emerald">Больничный (оценка 80%, ${calc.sickCalDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.sickPayPreTax * ndflMult)}</span></div>` : ''}
+      ${calc.compUsed > 0 ? `<div class="row-between text-xs text-muted" style="background:var(--surface-2);padding:7px 10px;border-radius:10px;"><span>Отгулы (${calc.compUsed} дн.)</span><span class="font-bold text-emerald">${state.settings.payType === 'salary' ? 'Оклад не уменьшается (ТК РФ)' : 'Оплата не уменьшается'}</span></div>` : ''}
+      ${calc.weekendWorkPreTax > 0 ? `<div class="row-between text-sm"><span class="text-muted">Выходы в выходные</span><span class="font-bold text-emerald">+${formatMoney(calc.weekendWorkPreTax * ndflMult)}</span></div>` : ''}
+      ${calc.tripDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Командировочные суточные (${calc.tripDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.tripAllowanceFree + calc.tripAllowanceTaxable * ndflMult)}</span></div>` : ''}
     </div>
 
     <!-- Двойная сверка План / Факт (через NumPad!) -->

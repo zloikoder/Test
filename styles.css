@@ -212,6 +212,10 @@ body {
   width: 100%; text-align: center; font-size: 9px; font-weight: 800;
   padding: 1px 2px; border-radius: 5px; line-height: 1.15;
   white-space: nowrap; letter-spacing: -0.02em;
+  overflow: hidden;
+}
+.day-pay-pill.is-long {
+  font-size: 6.8px; letter-spacing: -0.055em; padding: 1px 1px;
 }
 .day-mid { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; text-align: center; min-width: 0; }
 .day-emo { font-size: 12px; line-height: 1; }
