@@ -78,6 +78,23 @@ function minsToSpacedStr(mins) { const m = Math.max(0, Math.round(mins)); const 
 function minsToCleanStr(mins) { const m = Math.max(0, Math.round(mins)); const h = Math.floor(m / 60), r = m % 60; return r > 0 ? `${h}ч ${r}м` : `${h}ч`; }
 function hoursToCleanStr(h) { return minsToCleanStr(h * 60); }
 function getShiftSpanMins(startStr, endStr) { let diff = timeToMins(endStr) - timeToMins(startStr); if (diff <= 0) diff += 24 * 60; return diff; }
+function getNightHoursInShift(startStr, endStr, lunchMins = 0) {
+  const sM = timeToMins(startStr);
+  let eM = timeToMins(endStr);
+  if (eM <= sM) eM += 1440;
+  const span = eM - sM;
+  if (span <= 0) return 0;
+  const windows = [[0, 360], [1320, 1800], [2760, 2880]];
+  let overlap = 0;
+  for (const [wS, wE] of windows) {
+    const a = Math.max(sM, wS), b = Math.min(eM, wE);
+    if (b > a) overlap += (b - a);
+  }
+  if (overlap <= 0) return 0;
+  const lu = Math.max(0, Number(lunchMins) || 0);
+  const netNightMins = Math.max(0, overlap - lu * (overlap / span));
+  return Math.round((netNightMins / 60) * 100) / 100;
+}
 function getStdShiftHours() {
   const s = state.settings;
   const hrs = Math.max(1, (getShiftSpanMins(s.workStart, s.workEnd) - (Number(s.lunchMinutes) || 0)) / 60);
@@ -313,6 +330,30 @@ function getExtraPayoutsForMonth(year, month, workedRatio = 1) {
   return results.sort((a, b) => a.resolvedDate.localeCompare(b.resolvedDate));
 }
 
+function getSideJobsForMonth(year, month) {
+  const ndflRate = getNdflRate();
+  const list = Array.isArray(state.sideJobs) ? state.sideJobs : [];
+  const results = [];
+  for (const item of list) {
+    if (!item || !item.date) continue;
+    const dt = parseDateStr(item.date);
+    if (dt.getFullYear() !== year || dt.getMonth() !== month) continue;
+    const raw = Math.max(0, Number(item.amount) || 0);
+    const hours = Math.max(0, Number(item.hours) || 0);
+    const inputMode = item.inputMode === 'pretax' ? 'pretax' : 'net';
+    let preTax = raw, net = raw, ndfl = 0;
+    if (inputMode === 'pretax') {
+      ndfl = raw * ndflRate;
+      net = raw - ndfl;
+    } else {
+      preTax = ndflRate < 1 ? raw / (1 - ndflRate) : raw;
+      ndfl = preTax - raw;
+    }
+    results.push({ ...item, hours, amount: raw, inputMode, preTax, net, ndfl });
+  }
+  return results.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 function getScholarshipForMonth(year, month) {
   const s = state.settings;
   if (!s || !s.scholarshipEnabled) {
@@ -405,6 +446,41 @@ function calculateMonth(year, month) {
   let overtimeHours = 0, overtimePreTax = 0, overtimeH15 = 0, overtimeH20 = 0, overtimeH10 = 0;
   const overtimeList = [];
   let weekendWorkPreTax = 0;
+  let nightHours = 0, nightShiftsCount = 0, nightPayPreTax = 0;
+  let holidayWorkDays = 0, holidayWorkPreTax = 0;
+  const holidayPayMode = s.holidayPayMode || '2x';
+  const holidayExtraMult = holidayPayMode === '2x' ? 1 : (holidayPayMode === '1.5x' ? 0.5 : 0);
+  const nightPayMode = s.nightPayMode || 'hourly';
+  const nightHourlyType = s.nightHourlyType || 'percent';
+  const nightHourlyPercent = Math.max(0, parseNumberOrDefault(s.nightHourlyPercent, 20));
+  const nightHourlyRate = Math.max(0, parseNumberOrDefault(s.nightHourlyRate, 150));
+  const nightFixedAmount = Math.max(0, parseNumberOrDefault(s.nightFixedAmount, 1000));
+
+  const addNightAndHoliday = (startStr, endStr, lunchMins, dayPayPreTax, rfInfo, ovObj) => {
+    const nH = getNightHoursInShift(startStr, endStr, lunchMins);
+    const isNight = ovObj.shiftPeriod === 'night' || nH > 0;
+    if (isNight) {
+      nightHours += nH;
+      if (nightPayMode === 'fixed') {
+        nightShiftsCount++;
+        const fixVal = (ovObj.nightFixedOverride !== undefined && ovObj.nightFixedOverride !== '')
+          ? Math.max(0, Number(ovObj.nightFixedOverride) || 0)
+          : nightFixedAmount;
+        nightPayPreTax += fixVal;
+      } else if (nH > 0) {
+        nightShiftsCount++;
+        nightPayPreTax += nightHourlyType === 'rate'
+          ? (nH * nightHourlyRate)
+          : (nH * hourlyRatePreTax * (nightHourlyPercent / 100));
+      }
+    }
+    if (rfInfo.isHoliday) {
+      holidayWorkDays++;
+      if (holidayExtraMult > 0) {
+        holidayWorkPreTax += dayPayPreTax * holidayExtraMult;
+      }
+    }
+  };
 
   for (let d = 1; d <= daysCount; d++) {
     const ds = toDateStr(year, month, d);
@@ -416,33 +492,38 @@ function calculateMonth(year, month) {
 
     if (status === 'work') {
       workedDays++; workedHours += tInfo.netHours;
+      const dayPay = s.payType === 'hourly' ? (tInfo.netHours * hourlyRatePreTax) : dailyRatePreTax;
       if (d <= 15) {
         workedFirstHalf++;
-        advanceFirstHalfPreTax += s.payType === 'hourly' ? (tInfo.netHours * hourlyRatePreTax) : dailyRatePreTax;
+        advanceFirstHalfPreTax += dayPay;
       }
-      if (s.payType === 'hourly') basePayPreTax += tInfo.netHours * hourlyRatePreTax;
-      if (s.payType === 'shift') basePayPreTax += dailyRatePreTax;
+      if (s.payType === 'hourly') basePayPreTax += dayPay;
+      if (s.payType === 'shift') basePayPreTax += dayPay;
+      addNightAndHoliday(tInfo.start, tInfo.end, tInfo.lunch, dayPay, rf, ov);
     } else if (status === 'custom_shift') {
       customShiftCount++;
       const csStart = ov.customStart || '08:00', csEnd = ov.customEnd || '12:00', csLunch = Number(ov.customLunch) || 0;
       const csNetHours = Math.max(0.25, (getShiftSpanMins(csStart, csEnd) - csLunch) / 60);
       workedDays++; workedHours += csNetHours;
       if (d <= 15) workedFirstHalf += (scheduled && tInfo.netHours > 0) ? Math.min(1, csNetHours / tInfo.netHours) : 1;
+      let csDayPay = 0;
       if (s.payType === 'salary') {
         const planH = scheduled ? tInfo.netHours : 0;
         const adj = ov.customPayMode !== 'full' ? (csNetHours - planH) * hourlyRatePreTax : 0;
         customShiftAdjPreTax += adj;
+        csDayPay = Math.max(0, (scheduled ? dailyRatePreTax : 0) + adj);
         if (d <= 15) advanceFirstHalfPreTax += (scheduled ? dailyRatePreTax : 0) + adj;
       } else if (s.payType === 'hourly') {
-        const dayPay = csNetHours * hourlyRatePreTax;
-        basePayPreTax += dayPay;
-        if (d <= 15) advanceFirstHalfPreTax += dayPay;
+        csDayPay = csNetHours * hourlyRatePreTax;
+        basePayPreTax += csDayPay;
+        if (d <= 15) advanceFirstHalfPreTax += csDayPay;
       } else {
         const frac = tInfo.netHours > 0 ? (csNetHours / tInfo.netHours) : 1;
-        const dayPay = dailyRatePreTax * (ov.customPayMode === 'full' ? 1 : frac);
-        basePayPreTax += dayPay;
-        if (d <= 15) advanceFirstHalfPreTax += dayPay;
+        csDayPay = dailyRatePreTax * (ov.customPayMode === 'full' ? 1 : frac);
+        basePayPreTax += csDayPay;
+        if (d <= 15) advanceFirstHalfPreTax += csDayPay;
       }
+      addNightAndHoliday(csStart, csEnd, csLunch, csDayPay, rf, ov);
     } else if (status === 'comp') {
       compUsed++;
       if (d <= 15 && scheduled) {
@@ -532,15 +613,20 @@ function calculateMonth(year, month) {
   const extrasPreTax = extras.reduce((acc, e) => acc + e.preTax, 0);
   const extrasNet = extras.reduce((acc, e) => acc + e.net, 0);
 
+  const sideJobs = getSideJobsForMonth(year, month);
+  const sideJobsPreTax = sideJobs.reduce((acc, j) => acc + j.preTax, 0);
+  const sideJobsNet = sideJobs.reduce((acc, j) => acc + j.net, 0);
+  const sideJobsHours = sideJobs.reduce((acc, j) => acc + j.hours, 0);
+
   const baseAfterDedPreTax = Math.max(0, basePayPreTax + customShiftAdjPreTax - unpaidDedPreTax - vacationDedPreTax - sickDedPreTax);
-  const workTaxablePreTax = Math.max(0, baseAfterDedPreTax + vacationPayPreTax + sickPayPreTax + tripAllowanceTaxable + overtimePreTax + weekendWorkPreTax);
+  const workTaxablePreTax = Math.max(0, baseAfterDedPreTax + vacationPayPreTax + sickPayPreTax + tripAllowanceTaxable + overtimePreTax + weekendWorkPreTax + nightPayPreTax + holidayWorkPreTax);
   const workNdflAmount = Math.round(workTaxablePreTax * ndflRate);
   const workTaxableNet = Math.round(workTaxablePreTax - workNdflAmount);
 
   const taxablePreTax = Math.max(0, workTaxablePreTax + extrasTaxablePreTax);
   const ndflAmount = Math.round(taxablePreTax * ndflRate);
-  const totalPreTax = Math.round(taxablePreTax + tripAllowanceFree + extrasTaxFree);
-  const totalNet = Math.round(taxablePreTax - ndflAmount + tripAllowanceFree + extrasTaxFree);
+  const totalPreTax = Math.round(taxablePreTax + tripAllowanceFree + extrasTaxFree + sideJobsPreTax);
+  const totalNet = Math.round(taxablePreTax - ndflAmount + tripAllowanceFree + extrasTaxFree + sideJobsNet);
 
   const advanceDate = getResolvedPayoutDate(year, month, 'advance');
   const salaryDate = getResolvedPayoutDate(year, month, 'salary');
@@ -576,7 +662,10 @@ function calculateMonth(year, month) {
     weekendWorkPreTax, extras, extrasTaxablePreTax, extrasTaxFree, extrasPreTax, extrasNet, untaxedTotal,
     basePayPreTax, baseAfterDedPreTax, taxablePreTax, ndflAmount, totalPreTax, totalNet,
     advanceDate, salaryDate, advanceNet, salaryNet, advancePreTax, salaryPreTax,
-    scholarship
+    scholarship,
+    nightHours, dayHours: Math.max(0, workedHours - nightHours), nightShiftsCount, nightPayPreTax,
+    holidayWorkDays, holidayWorkPreTax,
+    sideJobs, sideJobsPreTax, sideJobsNet, sideJobsHours
   };
 }
 

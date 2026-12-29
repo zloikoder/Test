@@ -1,4 +1,4 @@
-const APP_VERSION = '7.7.1';
+const APP_VERSION = '7.7.2';
 
 const HTML_ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 function escHtml(str) {
@@ -50,7 +50,14 @@ const DEFAULT_STATE = {
     scholarshipEnabled: false,
     scholarshipAmount: 3000,
     scholarshipDay: 25,
-    scholarshipAutoShift: true
+    scholarshipAutoShift: true,
+    scholarshipIncludeInMoney: false,
+    nightPayMode: 'hourly',
+    nightHourlyType: 'percent',
+    nightHourlyPercent: 20,
+    nightHourlyRate: 150,
+    nightFixedAmount: 1000,
+    holidayPayMode: '2x'
   },
   shiftTemplates: structuredClone(DEFAULT_SHIFT_TEMPLATES),
   cellView: {
@@ -70,7 +77,8 @@ const DEFAULT_STATE = {
   extraPayouts: [],
   payoutDateOverrides: {},
   actualReceived: {},
-  scholarshipOverrides: {}
+  scholarshipOverrides: {},
+  sideJobs: []
 };
 
 function isPlainObject(v) {
@@ -108,7 +116,8 @@ function normalizeState(p) {
     extraPayouts: Array.isArray(p.extraPayouts) ? p.extraPayouts : [],
     payoutDateOverrides: isPlainObject(p.payoutDateOverrides) ? p.payoutDateOverrides : {},
     actualReceived: isPlainObject(p.actualReceived) ? p.actualReceived : {},
-    scholarshipOverrides: isPlainObject(p.scholarshipOverrides) ? p.scholarshipOverrides : {}
+    scholarshipOverrides: isPlainObject(p.scholarshipOverrides) ? p.scholarshipOverrides : {},
+    sideJobs: Array.isArray(p.sideJobs) ? p.sideJobs : []
   };
   let vy = Number(merged.viewYear);
   let vm = Number(merged.viewMonth);
@@ -128,6 +137,13 @@ function normalizeState(p) {
   merged.settings.scholarshipAmount = Math.max(0, parseNumberOrDefault(merged.settings.scholarshipAmount, DEFAULT_STATE.settings.scholarshipAmount));
   merged.settings.scholarshipDay = Math.max(1, Math.min(31, Math.trunc(parseNumberOrDefault(merged.settings.scholarshipDay, DEFAULT_STATE.settings.scholarshipDay))));
   merged.settings.scholarshipAutoShift = merged.settings.scholarshipAutoShift !== undefined ? !!merged.settings.scholarshipAutoShift : true;
+  merged.settings.scholarshipIncludeInMoney = !!merged.settings.scholarshipIncludeInMoney;
+  merged.settings.nightPayMode = ['hourly', 'fixed'].includes(merged.settings.nightPayMode) ? merged.settings.nightPayMode : 'hourly';
+  merged.settings.nightHourlyType = ['percent', 'rate'].includes(merged.settings.nightHourlyType) ? merged.settings.nightHourlyType : 'percent';
+  merged.settings.nightHourlyPercent = Math.max(0, parseNumberOrDefault(merged.settings.nightHourlyPercent, 20));
+  merged.settings.nightHourlyRate = Math.max(0, parseNumberOrDefault(merged.settings.nightHourlyRate, 150));
+  merged.settings.nightFixedAmount = Math.max(0, parseNumberOrDefault(merged.settings.nightFixedAmount, 1000));
+  merged.settings.holidayPayMode = ['1x', '1.5x', '2x', '1x_comp'].includes(merged.settings.holidayPayMode) ? merged.settings.holidayPayMode : '2x';
   merged.viewYear = vy;
   merged.viewMonth = vm;
   return merged;
@@ -1375,6 +1391,9 @@ function renderMoneyTab() {
   const rec = state.actualReceived[monthKey] || { advance: '', salary: '' };
   const isNet = mode === 'net';
   const ndflMult = isNet ? (1 - getNdflRate()) : 1;
+  const includeSchol = calc.scholarship.enabled && !!state.settings.scholarshipIncludeInMoney;
+  const displayTotalNet = calc.totalNet + (includeSchol ? calc.scholarship.amount : 0);
+  const displayTotalPreTax = calc.totalPreTax + (includeSchol ? calc.scholarship.amount : 0);
 
   const advFact = rec.advance !== '' && rec.advance !== undefined ? Number(rec.advance) : null;
   const salFact = rec.salary !== '' && rec.salary !== undefined ? Number(rec.salary) : null;
@@ -1405,8 +1424,8 @@ function renderMoneyTab() {
       <div class="grid-2">
         <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;">
           <span class="text-xs text-muted">Итого (${isNet ? 'на руки' : 'до НДФЛ'})</span>
-          <span class="font-extrabold text-emerald" style="font-size:19px;">${formatMoney(isNet ? calc.totalNet : calc.totalPreTax)}</span>
-          <span class="text-xs text-muted">${isNet ? `${formatMoney(calc.totalPreTax)} до НДФЛ` : `${formatMoney(calc.totalNet)} на руки`}</span>
+          <span class="font-extrabold text-emerald" style="font-size:19px;">${formatMoney(isNet ? displayTotalNet : displayTotalPreTax)}</span>
+          <span class="text-xs text-muted">${includeSchol ? `вкл. стипендию ${formatMoney(calc.scholarship.amount)}` : (isNet ? `${formatMoney(calc.totalPreTax)} до НДФЛ` : `${formatMoney(calc.totalNet)} на руки`)}</span>
         </div>
         <div class="list-item" style="flex-direction:column;align-items:flex-start;gap:2px;">
           <div class="row-between" style="width:100%;">
@@ -1444,7 +1463,7 @@ function renderMoneyTab() {
         </div>
       ` : ''}
 
-      ${calc.scholarship.enabled ? `
+      ${(calc.scholarship.enabled && !includeSchol) ? `
         <div class="list-item" style="padding:9px 11px;">
           <div style="min-width:0;">
             <div class="text-xs font-bold">🎓 Стипендия (${formatRuDate(calc.scholarship.date.actualStr)})</div>
@@ -1459,7 +1478,10 @@ function renderMoneyTab() {
     <div class="card stack">
       <div class="card-title" style="margin-bottom:0;">
         <span class="title-left">Выплаты <button class="help-btn" data-help="payout_scheme">?</button>${!isPro() ? '<button type="button" class="pro-badge pro-badge-btn" data-open-pro="Премии и компенсации">PRO</button>' : ''}</span>
-        <button id="btn-add-extra" class="btn btn-soft btn-sm">+ Добавить</button>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button id="btn-add-sidejob" class="btn btn-soft btn-sm">+ Подработка</button>
+          <button id="btn-add-extra" class="btn btn-soft btn-sm">+ Премия</button>
+        </div>
       </div>
       <div class="list-item">
         <div>
@@ -1498,6 +1520,19 @@ function renderMoneyTab() {
           </div>
         `;
       }).join('')}
+      ${calc.sideJobs.map(sj => `
+        <div class="list-item" style="padding:9px 10px;">
+          <button type="button" data-edit-sidejob="${escHtml(sj.id)}" style="flex:1;min-width:0;border:none;background:transparent;padding:0;cursor:pointer;font-family:inherit;text-align:left;">
+            <div class="font-bold text-sm" style="color:var(--text);">🛠️ Подработка${sj.note ? ` — ${escHtml(sj.note)}` : ''}</div>
+            <div class="text-xs text-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${formatRuDate(sj.date)}${sj.hours > 0 ? ` • ${sj.hours} ч` : ''} • ${sj.inputMode === 'pretax' ? 'до НДФЛ' : 'на руки'}</div>
+          </button>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+            <span class="font-extrabold text-emerald">+${formatMoney(isNet ? sj.net : sj.preTax)}</span>
+            <button type="button" data-edit-sidejob="${escHtml(sj.id)}" class="btn btn-soft btn-sm" title="Редактировать">✎</button>
+            <button type="button" data-del-sidejob="${escHtml(sj.id)}" class="btn btn-danger btn-sm" title="Удалить">✕</button>
+          </div>
+        </div>
+      `).join('')}
       ${calc.scholarship.enabled ? `
         <div class="list-item" style="padding:9px 10px;">
           <button type="button" data-edit-scholarship="1" style="flex:1;min-width:0;border:none;background:transparent;padding:0;cursor:pointer;font-family:inherit;text-align:left;">
@@ -1575,7 +1610,11 @@ function renderMoneyTab() {
       ${calc.sickCalDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Больничный: вычет (${calc.sickMissedWorkDays} раб. дн.)</span><span class="font-bold text-rose">−${formatMoney(calc.sickDedPreTax * ndflMult)}</span></div><div class="row-between text-sm"><span class="text-emerald">Больничный (оценка 80%, ${calc.sickCalDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.sickPayPreTax * ndflMult)}</span></div>` : ''}
       ${calc.compUsed > 0 ? `<div class="row-between text-xs text-muted" style="background:var(--surface-2);padding:7px 10px;border-radius:10px;"><span>Отгулы (${calc.compUsed} дн.)</span><span class="font-bold text-emerald">${state.settings.payType === 'salary' ? 'Оклад не уменьшается (ТК РФ)' : 'Оплата не уменьшается'}</span></div>` : ''}
       ${calc.weekendWorkPreTax > 0 ? `<div class="row-between text-sm"><span class="text-muted">Выходы в выходные</span><span class="font-bold text-emerald">+${formatMoney(calc.weekendWorkPreTax * ndflMult)}</span></div>` : ''}
+      ${(calc.nightPayPreTax > 0 || calc.nightHours > 0) ? `<div class="row-between text-sm"><span class="text-muted">🌙 Ночные (${hoursToCleanStr(calc.nightHours)} • дневные ${hoursToCleanStr(calc.dayHours)})</span><span class="font-bold text-emerald">+${formatMoney(calc.nightPayPreTax * ndflMult)}</span></div>` : ''}
+      ${calc.holidayWorkDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">🎉 Праздники РФ (${calc.holidayWorkDays} дн.)</span><span class="font-bold text-emerald">${calc.holidayWorkPreTax > 0 ? `+${formatMoney(calc.holidayWorkPreTax * ndflMult)}` : (state.settings.holidayPayMode === '1x_comp' ? '1× + отгул' : '1×')}</span></div>` : ''}
+      ${calc.sideJobs.length > 0 ? `<div class="row-between text-sm"><span class="text-muted">🛠️ Подработки (${calc.sideJobs.length}${calc.sideJobsHours > 0 ? ` • ${calc.sideJobsHours} ч` : ''})</span><span class="font-bold text-emerald">+${formatMoney(isNet ? calc.sideJobsNet : calc.sideJobsPreTax)}</span></div>` : ''}
       ${calc.tripDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Командировочные суточные (${calc.tripDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.tripAllowanceFree + calc.tripAllowanceTaxable * ndflMult)}</span></div>` : ''}
+      ${includeSchol ? `<div class="row-between text-xs text-muted" style="background:var(--surface-2);padding:7px 10px;border-radius:10px;"><span>🎓 Стипендия (без НДФЛ, учтена в итоге)</span><span class="font-bold text-emerald">+${formatMoney(calc.scholarship.amount)}</span></div>` : ''}
     </div>
 
     <!-- Двойная сверка План / Факт (через NumPad!) -->
@@ -1954,6 +1993,83 @@ function openExtraPayoutModal(editItem = null) {
           state.extraPayouts.push({ id: 'ep_' + Date.now(), ...payload });
         }
         saveState(); closeModal(); render(); showToast(isEdit ? 'Выплата обновлена' : 'Выплата добавлена');
+      };
+    });
+  };
+  draw();
+}
+
+function openSideJobModal(editItem = null) {
+  const isEdit = !!editItem;
+  let amountVal = isEdit ? (Number(editItem.amount) || 0) : 3000;
+  let hoursVal = isEdit ? (Number(editItem.hours) || 0) : 4;
+  let inputMode = isEdit ? (editItem.inputMode === 'pretax' ? 'pretax' : 'net') : 'net';
+  let note = isEdit ? (editItem.note || '') : '';
+  let dateVal = isEdit ? (editItem.date || toDateStr(state.viewYear, state.viewMonth, 15)) : toDateStr(state.viewYear, state.viewMonth, 15);
+
+  const draw = () => {
+    const ndflRate = getNdflRate();
+    const raw = Math.max(0, Number(amountVal) || 0);
+    const prevPreTax = inputMode === 'pretax' ? raw : (ndflRate < 1 ? raw / (1 - ndflRate) : raw);
+    const prevNet = inputMode === 'pretax' ? raw * (1 - ndflRate) : raw;
+    const prevNdfl = Math.max(0, prevPreTax - prevNet);
+
+    const head = `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">🛠️ ${isEdit ? 'Редактировать подработку' : 'Добавить подработку'}</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`;
+    const body = `
+      <div class="stack">
+        <div class="grid-2">
+          <div class="field"><label>Сумма</label><button id="sj-amt-btn" class="num-field"><span>${amountVal.toLocaleString('ru-RU')}</span><span class="nf-unit">₽</span></button></div>
+          <div class="field"><label>Время / часы</label><button id="sj-hrs-btn" class="num-field"><span>${hoursVal}</span><span class="nf-unit">ч</span></button></div>
+        </div>
+        <div>
+          <div class="text-xs font-bold text-muted" style="margin-bottom:6px;">Режим суммы (НДФЛ ${getNdflPercent()}%)</div>
+          <div class="segmented">
+            <button class="seg-btn ${inputMode === 'pretax' ? 'active' : ''}" data-sjm="pretax">До вычета (до НДФЛ)</button>
+            <button class="seg-btn ${inputMode === 'net' ? 'active' : ''}" data-sjm="net">После вычета (на руки)</button>
+          </div>
+        </div>
+        <div style="padding:10px 12px;border-radius:14px;background:var(--surface-2);font-size:12px;">
+          <div class="row-between"><span class="text-muted">На руки</span><strong class="text-emerald" style="font-size:14px;">+${formatMoney(prevNet)}</strong></div>
+          <div class="row-between text-xs text-muted" style="margin-top:3px;">
+            <span>До НДФЛ: <strong>${formatMoney(prevPreTax)}</strong></span>
+            <span>НДФЛ: ${formatMoney(prevNdfl)}</span>
+          </div>
+        </div>
+        <div class="field"><label>Заметка (необязательно)</label><input id="sj-note" type="text" enterkeyhint="done" class="input" value="${escHtml(note)}" placeholder="Например, шабашка / проект" /></div>
+        <div class="field"><label>Дата</label><button id="sj-date-btn" class="picker-btn"><span>${formatRuDateFull(dateVal)}</span><span>📅</span></button></div>
+      </div>
+    `;
+    const foot = `
+      <div style="display:flex;gap:8px;">
+        <button id="sj-save" class="btn btn-primary btn-confirm" style="flex:1;">${isEdit ? 'Сохранить' : 'Добавить'}</button>
+        ${isEdit ? `<button id="sj-del" class="btn btn-danger btn-confirm">Удалить</button>` : ''}
+      </div>
+    `;
+
+    showModal(head, body, foot, () => {
+      const sync = () => { const el = document.getElementById('sj-note'); if (el) note = el.value; };
+      document.getElementById('m-close').onclick = closeModal;
+      document.getElementById('sj-amt-btn').onclick = () => { sync(); openNumPad({ title: 'Сумма подработки', unit: '₽', value: amountVal, min: 0, onConfirm: v => { amountVal = v; draw(); } }); };
+      document.getElementById('sj-hrs-btn').onclick = () => { sync(); openNumPad({ title: 'Часы подработки', unit: 'ч', value: hoursVal, allowDecimal: true, min: 0, max: 24, onConfirm: v => { hoursVal = v; draw(); } }); };
+      document.querySelectorAll('[data-sjm]').forEach(b => { b.onclick = () => { sync(); inputMode = b.dataset.sjm; draw(); }; });
+      document.getElementById('sj-date-btn').onclick = () => { sync(); openDatePicker(dateVal, 'Дата подработки', v => { dateVal = v; draw(); }); };
+      const delBtn = document.getElementById('sj-del');
+      if (delBtn && isEdit) {
+        delBtn.onclick = () => {
+          state.sideJobs = state.sideJobs.filter(x => x.id !== editItem.id);
+          saveState(); closeModal(); render(); showToast('Подработка удалена');
+        };
+      }
+      document.getElementById('sj-save').onclick = () => {
+        sync();
+        if (!amountVal || amountVal <= 0) { showToast('Укажи сумму больше 0'); return; }
+        const payload = { date: dateVal, hours: Number(hoursVal) || 0, amount: Number(amountVal) || 0, inputMode, note: (note || '').trim() };
+        if (isEdit) Object.assign(editItem, payload);
+        else {
+          if (!Array.isArray(state.sideJobs)) state.sideJobs = [];
+          state.sideJobs.push({ id: 'sj_' + Date.now(), ...payload });
+        }
+        saveState(); closeModal(); render(); showToast(isEdit ? 'Подработка обновлена' : 'Подработка добавлена');
       };
     });
   };
@@ -2391,6 +2507,7 @@ function openShiftTemplateModal(editTpl = null) {
   let end = editTpl ? editTpl.end : '12:00';
   let lunch = editTpl ? (Number(editTpl.lunch) || 0) : 0;
   let payMode = editTpl ? (editTpl.payMode || 'prorate') : 'prorate';
+  let shiftPeriod = editTpl ? (editTpl.shiftPeriod || 'day') : 'day';
   let emoji = editTpl ? (editTpl.emoji || '⏱️') : '⏱️';
   let color = editTpl ? (editTpl.color || state.colors.custom_shift) : state.colors.custom_shift;
 
@@ -2422,6 +2539,13 @@ function openShiftTemplateModal(editTpl = null) {
             <button class="seg-btn ${payMode === 'full' ? 'active' : ''}" data-tpl-pm="full">Без вычета</button>
           </div>
         </div>
+        <div>
+          <div class="text-xs font-bold text-muted" style="margin-bottom:6px;">Тип смены</div>
+          <div class="segmented">
+            <button class="seg-btn ${shiftPeriod === 'day' ? 'active' : ''}" data-tpl-sp="day">☀️ Дневная</button>
+            <button class="seg-btn ${shiftPeriod === 'night' ? 'active' : ''}" data-tpl-sp="night">🌙 Ночная</button>
+          </div>
+        </div>
       </div>
     `;
     const foot = `
@@ -2437,6 +2561,7 @@ function openShiftTemplateModal(editTpl = null) {
       document.querySelectorAll('#modal-sheet [data-help]').forEach(b => { b.onclick = () => openHelp(b.dataset.help); });
       document.querySelectorAll('[data-tpl-emo]').forEach(b => { b.onclick = () => { sync(); emoji = b.dataset.tplEmo; draw(); }; });
       document.querySelectorAll('[data-tpl-pm]').forEach(b => { b.onclick = () => { sync(); payMode = b.dataset.tplPm; draw(); }; });
+      document.querySelectorAll('[data-tpl-sp]').forEach(b => { b.onclick = () => { sync(); shiftPeriod = b.dataset.tplSp; draw(); }; });
       document.getElementById('tpl-st').onclick = () => { sync(); openTimePicker(start, 'Начало смены', v => { start = v; draw(); }); };
       document.getElementById('tpl-en').onclick = () => { sync(); openTimePicker(end, 'Конец смены', v => { end = v; draw(); }); };
       document.getElementById('tpl-lu').onclick = () => { sync(); openNumPad({ title: 'Обед', unit: 'мин', value: lunch, max: 240, onConfirm: v => { lunch = v; draw(); } }); };
@@ -2458,11 +2583,12 @@ function openShiftTemplateModal(editTpl = null) {
           editTpl.end = end;
           editTpl.lunch = lunch;
           editTpl.payMode = payMode;
+          editTpl.shiftPeriod = shiftPeriod;
           editTpl.emoji = emoji;
           editTpl.color = color;
         } else {
           state.shiftTemplates.push({
-            id: 'tpl_' + Date.now(), name: cleanName, start, end, lunch, color, emoji, payMode
+            id: 'tpl_' + Date.now(), name: cleanName, start, end, lunch, color, emoji, payMode, shiftPeriod
           });
         }
         saveState(); closeModal(); render(); showToast(editTpl ? 'Шаблон обновлён' : 'Шаблон добавлен');
@@ -2497,6 +2623,7 @@ function openDayModal(dateStr, isPeriod = false) {
   let csName = ov.customName || 'Полдня';
   let csStart = ov.customStart || '08:00', csEnd = ov.customEnd || '12:00', csLunch = Number(ov.customLunch) || 0;
   let csPayMode = ov.customPayMode || 'prorate'; // 'prorate' | 'full'
+  let csShiftPeriod = ov.shiftPeriod || 'day';
   let csColor = ov.customColor || state.colors.custom_shift, csEmoji = ov.customEmoji || state.emojis.custom_shift;
   let editingTplId = null;
 
@@ -2589,6 +2716,13 @@ function openDayModal(dateStr, isPeriod = false) {
               <div class="segmented" style="background:var(--surface);">
                 <button class="seg-btn ${csPayMode === 'prorate' ? 'active' : ''}" data-cspm="prorate">Пересчитать по часам</button>
                 <button class="seg-btn ${csPayMode === 'full' ? 'active' : ''}" data-cspm="full">Без вычета</button>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs font-bold text-muted" style="margin-bottom:6px;">Тип смены</div>
+              <div class="segmented" style="background:var(--surface);">
+                <button class="seg-btn ${csShiftPeriod === 'day' ? 'active' : ''}" data-cssp="day">☀️ Дневная</button>
+                <button class="seg-btn ${csShiftPeriod === 'night' ? 'active' : ''}" data-cssp="night">🌙 Ночная</button>
               </div>
             </div>
             <div class="text-xs" style="padding:8px 10px;border-radius:12px;background:var(--surface);border:1px solid var(--border);">
@@ -2726,7 +2860,7 @@ function openDayModal(dateStr, isPeriod = false) {
       document.querySelectorAll('[data-tpl]').forEach(b => {
         b.onclick = () => {
           const t = state.shiftTemplates.find(x => x.id === b.dataset.tpl);
-          if (t) { editingTplId = null; csName = t.name; csStart = t.start; csEnd = t.end; csLunch = Number(t.lunch) || 0; csPayMode = t.payMode || 'prorate'; csColor = t.color; csEmoji = t.emoji; draw(); }
+          if (t) { editingTplId = null; csName = t.name; csStart = t.start; csEnd = t.end; csLunch = Number(t.lunch) || 0; csPayMode = t.payMode || 'prorate'; csShiftPeriod = t.shiftPeriod || 'day'; csColor = t.color; csEmoji = t.emoji; draw(); }
         };
       });
       document.querySelectorAll('[data-edit-tpl-inline]').forEach(b => {
@@ -2769,6 +2903,7 @@ function openDayModal(dateStr, isPeriod = false) {
         saveState(); draw(); showToast('Шаблон смены сохранён');
       };
       document.querySelectorAll('[data-cspm]').forEach(b => { b.onclick = () => { syncInputs(); csPayMode = b.dataset.cspm; draw(); }; });
+      document.querySelectorAll('[data-cssp]').forEach(b => { b.onclick = () => { syncInputs(); csShiftPeriod = b.dataset.cssp; draw(); }; });
 
       const tAllowBtn = document.getElementById('m-tallow-btn');
       if (tAllowBtn) tAllowBtn.onclick = () => { syncInputs(); openNumPad({ title: 'Суточные', unit: '₽/день', value: tripAllowance, onConfirm: v => { tripAllowance = v; draw(); } }); };
@@ -2821,7 +2956,7 @@ function openDayModal(dateStr, isPeriod = false) {
             const entry = { status: selStatus === 'default' ? undefined : selStatus, overtimeHours: ot, overtimeRule, note: nText };
             if (selStatus === 'custom_shift') {
               entry.customName = csName.trim() || 'Полдня'; entry.customStart = csStart; entry.customEnd = csEnd;
-              entry.customLunch = csLunch; entry.customPayMode = csPayMode; entry.customColor = csColor; entry.customEmoji = csEmoji;
+              entry.customLunch = csLunch; entry.customPayMode = csPayMode; entry.shiftPeriod = csShiftPeriod; entry.customColor = csColor; entry.customEmoji = csEmoji;
             }
             if (selStatus === 'trip') {
               entry.tripCity = tripCity.trim() || 'Командировка';
@@ -3005,6 +3140,32 @@ function renderSettingsTab() {
 
       <div class="switch-row" id="sw-autoshift"><span class="text-sm font-bold">Автоперенос выплат с выходных</span><div class="switch ${s.autoShiftPayouts ? 'on' : ''}"></div></div>
       <div class="field"><label>Суточные в командировке</label><button id="s-tripallow-btn" class="num-field"><span>${s.tripDailyAllowance}</span><span class="nf-unit">₽/день</span></button></div>
+
+      <div style="padding-top:6px;border-top:1px solid var(--border);" class="stack">
+        <div class="text-xs font-bold text-muted">🌙 Ночные смены и часы (22:00–06:00)</div>
+        <div class="segmented">
+          <button class="seg-btn ${s.nightPayMode === 'hourly' ? 'active' : ''}" data-npm="hourly">Почасовой</button>
+          <button class="seg-btn ${s.nightPayMode === 'fixed' ? 'active' : ''}" data-npm="fixed">Фикс за смену</button>
+        </div>
+        ${s.nightPayMode === 'hourly' ? `
+          <div class="segmented">
+            <button class="seg-btn ${s.nightHourlyType === 'percent' ? 'active' : ''}" data-nht="percent">Надбавка %</button>
+            <button class="seg-btn ${s.nightHourlyType === 'rate' ? 'active' : ''}" data-nht="rate">Ставка ₽/ч</button>
+          </div>
+          ${s.nightHourlyType === 'percent'
+            ? `<div class="field"><label>Надбавка за ночной час (ТК РФ от 20%)</label><button id="s-nightpct-btn" class="num-field"><span>${s.nightHourlyPercent}</span><span class="nf-unit">%</span></button></div>`
+            : `<div class="field"><label>Доплата за 1 ночной час</label><button id="s-nightrate-btn" class="num-field"><span>${Number(s.nightHourlyRate).toLocaleString('ru-RU')}</span><span class="nf-unit">₽/ч</span></button></div>`}
+        ` : `
+          <div class="field"><label>Фиксированная доплата за ночную смену</label><button id="s-nightfix-btn" class="num-field"><span>${Number(s.nightFixedAmount).toLocaleString('ru-RU')}</span><span class="nf-unit">₽</span></button></div>
+        `}
+      </div>
+
+      <div style="padding-top:6px;border-top:1px solid var(--border);" class="stack">
+        <div class="text-xs font-bold text-muted">🎉 Работа в праздники РФ (по календарю)</div>
+        <div class="grid-4">
+          ${[['1x','1×'],['1.5x','1.5×'],['2x','2× ТК'],['1x_comp','1×+отг']].map(([v,l]) => `<button data-holpay="${v}" class="btn btn-sm ${s.holidayPayMode === v ? 'btn-primary' : 'btn-ghost'}">${l}</button>`).join('')}
+        </div>
+      </div>
     </div>
 
     <!-- Профиль студента (стипендия) -->
@@ -3022,6 +3183,10 @@ function renderSettingsTab() {
         <div class="switch-row" id="sw-schol-shift">
           <span class="text-sm font-bold">Переносить с выходных на рабочий день</span>
           <div class="switch ${s.scholarshipAutoShift ? 'on' : ''}"></div>
+        </div>
+        <div class="switch-row" id="sw-schol-sum">
+          <span class="text-sm font-bold">Суммировать стипендию с зарплатой во вкладке «Деньги»</span>
+          <div class="switch ${s.scholarshipIncludeInMoney ? 'on' : ''}"></div>
         </div>
         <div class="text-xs text-muted">Не облагается НДФЛ и не влияет на расчёт зарплаты. Сумму за конкретный месяц можно изменить на вкладке «Деньги».</div>
       ` : ''}
@@ -3334,6 +3499,21 @@ function bindEvents() {
     };
   });
 
+  const btnAddSj = document.getElementById('btn-add-sidejob');
+  if (btnAddSj) btnAddSj.onclick = () => openSideJobModal(null);
+  document.querySelectorAll('[data-edit-sidejob]').forEach(b => {
+    b.onclick = () => {
+      const item = (state.sideJobs || []).find(x => x.id === b.dataset.editSidejob);
+      if (item) openSideJobModal(item);
+    };
+  });
+  document.querySelectorAll('[data-del-sidejob]').forEach(b => {
+    b.onclick = () => {
+      state.sideJobs = (state.sideJobs || []).filter(x => x.id !== b.dataset.delSidejob);
+      saveState(); render(); showToast('Подработка удалена');
+    };
+  });
+
   const btnAddExtra = document.getElementById('btn-add-extra');
   if (btnAddExtra) btnAddExtra.onclick = () => requirePro('Премии и компенсации', () => openExtraPayoutModal(null));
   document.querySelectorAll('[data-edit-extra]').forEach(b => {
@@ -3468,8 +3648,17 @@ function bindEvents() {
   if (swSchol) swSchol.onclick = () => { state.settings.scholarshipEnabled = !state.settings.scholarshipEnabled; saveState(); render(); };
   const swScholShift = document.getElementById('sw-schol-shift');
   if (swScholShift) swScholShift.onclick = () => { state.settings.scholarshipAutoShift = !state.settings.scholarshipAutoShift; saveState(); render(); };
+  const swScholSum = document.getElementById('sw-schol-sum');
+  if (swScholSum) swScholSum.onclick = () => { state.settings.scholarshipIncludeInMoney = !state.settings.scholarshipIncludeInMoney; saveState(); render(); };
   bindNumBtn('s-schol-amt-btn', 'Базовая стипендия', '₽', 'scholarshipAmount', { min: 0 });
   bindNumBtn('s-schol-day-btn', 'День выплаты стипендии', 'число', 'scholarshipDay', { min: 1, max: 31 });
+
+  document.querySelectorAll('[data-npm]').forEach(b => { b.onclick = () => { state.settings.nightPayMode = b.dataset.npm; saveState(); render(); }; });
+  document.querySelectorAll('[data-nht]').forEach(b => { b.onclick = () => { state.settings.nightHourlyType = b.dataset.nht; saveState(); render(); }; });
+  document.querySelectorAll('[data-holpay]').forEach(b => { b.onclick = () => { state.settings.holidayPayMode = b.dataset.holpay; saveState(); render(); }; });
+  bindNumBtn('s-nightpct-btn', 'Надбавка за ночной час', '%', 'nightHourlyPercent', { min: 0, max: 200 });
+  bindNumBtn('s-nightrate-btn', 'Доплата за ночной час', '₽/ч', 'nightHourlyRate', { min: 0 });
+  bindNumBtn('s-nightfix-btn', 'Фикс. доплата за ночную смену', '₽', 'nightFixedAmount', { min: 0 });
 
   const btnActKey = document.getElementById('btn-activate-key');
   const setProKeyInp = document.getElementById('set-pro-key');

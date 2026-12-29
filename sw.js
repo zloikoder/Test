@@ -1,12 +1,12 @@
-const CACHE_NAME = 'smena-plus-v7.7.1';
+const CACHE_NAME = 'smena-plus-v7.7.2';
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './styles.css?v=7.7.1',
-  './calendar-data.js?v=7.7.1',
-  './calc.js?v=7.7.1',
-  './app.js?v=7.7.1',
-  './manifest.json?v=7.7.1',
+  './styles.css?v=7.7.2',
+  './calendar-data.js?v=7.7.2',
+  './calc.js?v=7.7.2',
+  './app.js?v=7.7.2',
+  './manifest.json?v=7.7.2',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
