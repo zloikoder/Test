@@ -37,6 +37,96 @@ function getNdflRate(raw = state.settings.ndflRate) {
   return getNdflPercent(raw) / 100;
 }
 
+const PROGRESSIVE_NDFL_BRACKETS = [
+  { limit: 2400000, rate: 0.13 },
+  { limit: 5000000, rate: 0.15 },
+  { limit: 20000000, rate: 0.18 },
+  { limit: 50000000, rate: 0.20 },
+  { limit: Infinity, rate: 0.22 }
+];
+
+function getMarginalNdflRate(ytdIncome) {
+  const y = Math.max(0, Number(ytdIncome) || 0);
+  for (const b of PROGRESSIVE_NDFL_BRACKETS) {
+    if (y < b.limit) return b.rate;
+  }
+  return 0.22;
+}
+
+function calcProgressiveNdfl(baseYtd, amountPreTax) {
+  const base = Math.max(0, Number(baseYtd) || 0);
+  const inc = Math.max(0, Number(amountPreTax) || 0);
+  if (inc <= 0) {
+    const mr = getMarginalNdflRate(base);
+    return { tax: 0, effectiveRate: mr, marginalRate: mr, breakdown: [] };
+  }
+  let prevLimit = 0;
+  let tax = 0;
+  const breakdown = [];
+  const end = base + inc;
+  for (const b of PROGRESSIVE_NDFL_BRACKETS) {
+    const segStart = Math.max(base, prevLimit);
+    const segEnd = Math.min(end, b.limit);
+    if (segEnd > segStart) {
+      const part = segEnd - segStart;
+      const partTax = part * b.rate;
+      tax += partTax;
+      breakdown.push({ rate: b.rate, pct: Math.round(b.rate * 100), amount: part, tax: partTax });
+    }
+    prevLimit = b.limit;
+    if (end <= b.limit) break;
+  }
+  return {
+    tax,
+    effectiveRate: tax / inc,
+    marginalRate: getMarginalNdflRate(end),
+    breakdown
+  };
+}
+
+function grossUpProgressive(baseYtd, netAmount) {
+  let remNet = Math.max(0, Number(netAmount) || 0);
+  if (remNet <= 0) return 0;
+  const base = Math.max(0, Number(baseYtd) || 0);
+  let prevLimit = 0;
+  let gross = 0;
+  for (const b of PROGRESSIVE_NDFL_BRACKETS) {
+    const segStart = Math.max(base, prevLimit);
+    if (segStart < b.limit) {
+      if (!Number.isFinite(b.limit)) {
+        gross += remNet / (1 - b.rate);
+        remNet = 0;
+        break;
+      }
+      const maxGross = b.limit - segStart;
+      const maxNet = maxGross * (1 - b.rate);
+      if (remNet <= maxNet) {
+        gross += remNet / (1 - b.rate);
+        remNet = 0;
+        break;
+      }
+      gross += maxGross;
+      remNet -= maxNet;
+    }
+    prevLimit = b.limit;
+  }
+  return gross;
+}
+
+function getYtdTaxableBeforeMonth(year, month) {
+  const s = state.settings;
+  const basePrior = Math.max(0, parseNumberOrDefault(s.progressiveNdflPriorIncome, 0));
+  const startMonth = parseNumberOrDefault(s.progressiveNdflStartMonth, 0);
+  if (startMonth < 0) return basePrior;
+  const fromM = Math.max(0, Math.min(11, Math.trunc(startMonth)));
+  let sum = basePrior;
+  for (let m = fromM; m < month; m++) {
+    const prev = calculateMonth(year, m, { skipProgressiveYtd: true });
+    sum += prev.taxablePreTax;
+  }
+  return Math.round(sum);
+}
+
 function getDefaultTripAllowance(raw = state.settings.tripDailyAllowance) {
   return Math.max(0, parseNumberOrDefault(raw, 700));
 }
@@ -94,6 +184,35 @@ function getNightHoursInShift(startStr, endStr, lunchMins = 0) {
   const lu = Math.max(0, Number(lunchMins) || 0);
   const netNightMins = Math.max(0, overlap - lu * (overlap / span));
   return Math.round((netNightMins / 60) * 100) / 100;
+}
+function calcShiftNightPay(startStr, endStr, lunchMins, hourlyRatePreTax, shiftPeriod = '', nightFixedOverride = '') {
+  const s = state.settings;
+  const nightPayMode = s.nightPayMode || 'hourly';
+  const nightHourlyType = s.nightHourlyType || 'percent';
+  const nightHourlyPercent = Math.max(0, parseNumberOrDefault(s.nightHourlyPercent, 20));
+  const nightHourlyRate = Math.max(0, parseNumberOrDefault(s.nightHourlyRate, 150));
+  const nightFixedAmount = Math.max(0, parseNumberOrDefault(s.nightFixedAmount, 1000));
+
+  const nH = getNightHoursInShift(startStr, endStr, lunchMins);
+  let isNight = false;
+  let payPreTax = 0;
+
+  if (nightPayMode === 'fixed') {
+    isNight = shiftPeriod === 'night' || (shiftPeriod !== 'day' && nH > 0);
+    if (isNight) {
+      payPreTax = (nightFixedOverride !== undefined && nightFixedOverride !== '')
+        ? Math.max(0, Number(nightFixedOverride) || 0)
+        : nightFixedAmount;
+    }
+  } else {
+    isNight = nH > 0;
+    if (nH > 0) {
+      payPreTax = nightHourlyType === 'rate'
+        ? (nH * nightHourlyRate)
+        : (nH * hourlyRatePreTax * (nightHourlyPercent / 100));
+    }
+  }
+  return { nightHours: nH, isNight, payPreTax, mode: nightPayMode };
 }
 function getStdShiftHours() {
   const s = state.settings;
@@ -196,6 +315,72 @@ function getResolvedPayoutDate(year, month, kind) {
     if (manualOv && manualOv.date) return { originalStr: auto.originalStr, actualStr: manualOv.date, shifted: false, manual: true, reason: manualOv.reason || 'Перенесено вручную' };
     return auto;
   }
+}
+
+function getAutoVacationPayoutDate(startDateStr) {
+  const dt = parseDateStr(startDateStr);
+  dt.setDate(dt.getDate() - 3);
+  const originalStr = toDateStr(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  let shifted = false;
+  let guard = 0;
+  while (getRFDayInfo(toDateStr(dt.getFullYear(), dt.getMonth(), dt.getDate())).isOfficialOff && guard < 15) {
+    dt.setDate(dt.getDate() - 1);
+    shifted = true;
+    guard++;
+  }
+  return {
+    originalStr,
+    actualStr: toDateStr(dt.getFullYear(), dt.getMonth(), dt.getDate()),
+    shifted,
+    manual: false,
+    reason: ''
+  };
+}
+
+function getVacationPeriodStart(firstVacDateStr) {
+  let cur = parseDateStr(firstVacDateStr);
+  let guard = 0;
+  while (guard < 62) {
+    const prev = new Date(cur);
+    prev.setDate(prev.getDate() - 1);
+    const prevStr = toDateStr(prev.getFullYear(), prev.getMonth(), prev.getDate());
+    if (state.overrides[prevStr]?.status === 'vacation') {
+      cur = prev;
+      guard++;
+    } else {
+      break;
+    }
+  }
+  return toDateStr(cur.getFullYear(), cur.getMonth(), cur.getDate());
+}
+
+function getVacationPayoutDateForMonth(year, month) {
+  const daysCount = getDaysInMonth(year, month);
+  let firstVacDate = null;
+  for (let d = 1; d <= daysCount; d++) {
+    const ds = toDateStr(year, month, d);
+    if (state.overrides[ds]?.status === 'vacation') {
+      firstVacDate = ds;
+      break;
+    }
+  }
+  if (!firstVacDate) return null;
+  const periodStartDate = getVacationPeriodStart(firstVacDate);
+  const auto = getAutoVacationPayoutDate(periodStartDate);
+  const monthKey = `${year}-${pad2(month + 1)}`;
+  const manualOv = state.vacationOverrides && state.vacationOverrides[monthKey];
+  if (manualOv && manualOv.date) {
+    return {
+      firstVacDate,
+      periodStartDate,
+      originalStr: auto.originalStr,
+      actualStr: manualOv.date,
+      shifted: false,
+      manual: true,
+      reason: (manualOv.note || '').trim() || 'Указана вручную'
+    };
+  }
+  return { firstVacDate, periodStartDate, ...auto };
 }
 
 // =========================================================================
@@ -391,7 +576,7 @@ function getScholarshipForMonth(year, month) {
   };
 }
 
-function calculateMonth(year, month) {
+function calculateMonth(year, month, opts = {}) {
   const s = state.settings;
   const daysCount = getDaysInMonth(year, month);
   const ndflRate = getNdflRate(s.ndflRate);
@@ -450,29 +635,12 @@ function calculateMonth(year, month) {
   let holidayWorkDays = 0, holidayWorkPreTax = 0;
   const holidayPayMode = s.holidayPayMode || '2x';
   const holidayExtraMult = holidayPayMode === '2x' ? 1 : (holidayPayMode === '1.5x' ? 0.5 : 0);
-  const nightPayMode = s.nightPayMode || 'hourly';
-  const nightHourlyType = s.nightHourlyType || 'percent';
-  const nightHourlyPercent = Math.max(0, parseNumberOrDefault(s.nightHourlyPercent, 20));
-  const nightHourlyRate = Math.max(0, parseNumberOrDefault(s.nightHourlyRate, 150));
-  const nightFixedAmount = Math.max(0, parseNumberOrDefault(s.nightFixedAmount, 1000));
-
   const addNightAndHoliday = (startStr, endStr, lunchMins, dayPayPreTax, rfInfo, ovObj) => {
-    const nH = getNightHoursInShift(startStr, endStr, lunchMins);
-    const isNight = ovObj.shiftPeriod === 'night' || nH > 0;
-    if (isNight) {
-      nightHours += nH;
-      if (nightPayMode === 'fixed') {
-        nightShiftsCount++;
-        const fixVal = (ovObj.nightFixedOverride !== undefined && ovObj.nightFixedOverride !== '')
-          ? Math.max(0, Number(ovObj.nightFixedOverride) || 0)
-          : nightFixedAmount;
-        nightPayPreTax += fixVal;
-      } else if (nH > 0) {
-        nightShiftsCount++;
-        nightPayPreTax += nightHourlyType === 'rate'
-          ? (nH * nightHourlyRate)
-          : (nH * hourlyRatePreTax * (nightHourlyPercent / 100));
-      }
+    const nRes = calcShiftNightPay(startStr, endStr, lunchMins, hourlyRatePreTax, ovObj.shiftPeriod || '', ovObj.nightFixedOverride);
+    if (nRes.isNight) {
+      nightHours += nRes.nightHours;
+      nightShiftsCount++;
+      nightPayPreTax += nRes.payPreTax;
     }
     if (rfInfo.isHoliday) {
       holidayWorkDays++;
@@ -604,14 +772,31 @@ function calculateMonth(year, month) {
     monthlyEquivPreTax = dailyRatePreTax * monthShiftsBasis;
   }
 
-  const vacationPayPreTax = vacationCalDays > 0 ? vacationCalDays * (monthlyEquivPreTax / 29.3) : 0;
+  const progressiveOn = !!s.progressiveNdflEnabled;
+  const ytdBeforeMonth = (progressiveOn && !opts.skipProgressiveYtd) ? getYtdTaxableBeforeMonth(year, month) : 0;
+
+  const monthKey = `${year}-${pad2(month + 1)}`;
+  const vacOv = (state.vacationOverrides && isPlainObject(state.vacationOverrides[monthKey])) ? state.vacationOverrides[monthKey] : null;
+  const vacationAutoPreTax = vacationCalDays > 0 ? vacationCalDays * (monthlyEquivPreTax / 29.3) : 0;
+  const isVacAmountOverride = vacationCalDays > 0 && vacOv !== null && vacOv.amount !== undefined && vacOv.amount !== '' && vacOv.amount !== null && Number.isFinite(Number(vacOv.amount));
+  const vacOverrideInputMode = (vacOv && vacOv.inputMode === 'pretax') ? 'pretax' : 'net';
+
+  let vacationPayPreTax = vacationAutoPreTax;
+  if (isVacAmountOverride) {
+    const rawVac = Math.max(0, Number(vacOv.amount) || 0);
+    if (vacOverrideInputMode === 'pretax') {
+      vacationPayPreTax = rawVac;
+    } else {
+      vacationPayPreTax = progressiveOn
+        ? grossUpProgressive(ytdBeforeMonth, rawVac)
+        : (ndflRate < 1 ? rawVac / (1 - ndflRate) : rawVac);
+    }
+  }
   const sickPayPreTax = sickCalDays > 0 ? sickCalDays * ((monthlyEquivPreTax * 12) / 365 * 0.8) : 0;
 
-  const extras = getExtraPayoutsForMonth(year, month, workedRatio);
-  const extrasTaxablePreTax = extras.reduce((acc, e) => acc + e.taxablePreTax, 0);
-  const extrasTaxFree = extras.reduce((acc, e) => acc + e.taxFree, 0);
-  const extrasPreTax = extras.reduce((acc, e) => acc + e.preTax, 0);
-  const extrasNet = extras.reduce((acc, e) => acc + e.net, 0);
+  const extrasRaw = getExtraPayoutsForMonth(year, month, workedRatio);
+  const extrasTaxablePreTax = extrasRaw.reduce((acc, e) => acc + e.taxablePreTax, 0);
+  const extrasTaxFree = extrasRaw.reduce((acc, e) => acc + e.taxFree, 0);
 
   const sideJobs = getSideJobsForMonth(year, month);
   const sideJobsPreTax = sideJobs.reduce((acc, j) => acc + j.preTax, 0);
@@ -619,22 +804,90 @@ function calculateMonth(year, month) {
   const sideJobsHours = sideJobs.reduce((acc, j) => acc + j.hours, 0);
 
   const baseAfterDedPreTax = Math.max(0, basePayPreTax + customShiftAdjPreTax - unpaidDedPreTax - vacationDedPreTax - sickDedPreTax);
-  const workTaxablePreTax = Math.max(0, baseAfterDedPreTax + vacationPayPreTax + sickPayPreTax + tripAllowanceTaxable + overtimePreTax + weekendWorkPreTax + nightPayPreTax + holidayWorkPreTax);
-  const workNdflAmount = Math.round(workTaxablePreTax * ndflRate);
-  const workTaxableNet = Math.round(workTaxablePreTax - workNdflAmount);
-
+  const nonVacWorkTaxablePreTax = Math.max(0, baseAfterDedPreTax + sickPayPreTax + tripAllowanceTaxable + overtimePreTax + weekendWorkPreTax + nightPayPreTax + holidayWorkPreTax);
+  const workTaxablePreTax = Math.max(0, nonVacWorkTaxablePreTax + vacationPayPreTax);
   const taxablePreTax = Math.max(0, workTaxablePreTax + extrasTaxablePreTax);
-  const ndflAmount = Math.round(taxablePreTax * ndflRate);
+
+  let vacationNdfl = 0, vacationPayNet = 0;
+  let nonVacWorkNdfl = 0, nonVacWorkTaxableNet = 0;
+  let extras = extrasRaw;
+  let extrasNdfl = 0, extrasPreTax = 0, extrasNet = 0;
+  let ndflAmount = 0;
+  let progressiveInfo = null;
+
+  if (progressiveOn) {
+    const vacProg = calcProgressiveNdfl(ytdBeforeMonth, vacationPayPreTax);
+    vacationNdfl = Math.round(vacProg.tax);
+    vacationPayNet = isVacAmountOverride && vacOverrideInputMode === 'net'
+      ? Math.round(Math.max(0, Number(vacOv.amount) || 0))
+      : Math.max(0, Math.round(vacationPayPreTax - vacationNdfl));
+
+    const ytdAfterVac = ytdBeforeMonth + vacationPayPreTax;
+    const nonVacProg = calcProgressiveNdfl(ytdAfterVac, nonVacWorkTaxablePreTax);
+    nonVacWorkNdfl = Math.round(nonVacProg.tax);
+    nonVacWorkTaxableNet = Math.max(0, Math.round(nonVacWorkTaxablePreTax - nonVacWorkNdfl));
+
+    let runningYtd = ytdBeforeMonth + workTaxablePreTax;
+    extras = extrasRaw.map(ex => {
+      if (ex.taxablePreTax <= 0) return ex;
+      const exProg = calcProgressiveNdfl(runningYtd, ex.taxablePreTax);
+      runningYtd += ex.taxablePreTax;
+      const exTax = exProg.tax;
+      return { ...ex, ndfl: exTax, net: ex.taxFree + (ex.taxablePreTax - exTax) };
+    });
+    extrasPreTax = extras.reduce((acc, e) => acc + e.preTax, 0);
+    extrasNet = extras.reduce((acc, e) => acc + e.net, 0);
+    const totalProg = calcProgressiveNdfl(ytdBeforeMonth, taxablePreTax);
+    ndflAmount = Math.round(totalProg.tax);
+    extrasNdfl = Math.max(0, ndflAmount - vacationNdfl - nonVacWorkNdfl);
+    progressiveInfo = {
+      enabled: true,
+      ytdBefore: ytdBeforeMonth,
+      ytdAfter: Math.round(ytdBeforeMonth + taxablePreTax),
+      effectivePct: taxablePreTax > 0 ? Math.round((totalProg.tax / taxablePreTax) * 1000) / 10 : Math.round(totalProg.marginalRate * 100),
+      marginalPct: Math.round(totalProg.marginalRate * 100),
+      breakdown: totalProg.breakdown
+    };
+  } else {
+    vacationNdfl = Math.round(vacationPayPreTax * ndflRate);
+    vacationPayNet = isVacAmountOverride && vacOverrideInputMode === 'net'
+      ? Math.round(Math.max(0, Number(vacOv.amount) || 0))
+      : Math.max(0, Math.round(vacationPayPreTax - vacationNdfl));
+    nonVacWorkNdfl = Math.round(nonVacWorkTaxablePreTax * ndflRate);
+    nonVacWorkTaxableNet = Math.max(0, Math.round(nonVacWorkTaxablePreTax - nonVacWorkNdfl));
+    extrasPreTax = extras.reduce((acc, e) => acc + e.preTax, 0);
+    extrasNet = extras.reduce((acc, e) => acc + e.net, 0);
+    ndflAmount = Math.round(taxablePreTax * ndflRate);
+    progressiveInfo = {
+      enabled: false,
+      ytdBefore: 0,
+      ytdAfter: 0,
+      effectivePct: getNdflPercent(s.ndflRate),
+      marginalPct: getNdflPercent(s.ndflRate),
+      breakdown: []
+    };
+  }
+
+  const workNdflAmount = vacationNdfl + nonVacWorkNdfl;
+  const workTaxableNet = vacationPayNet + nonVacWorkTaxableNet;
+  const effectiveNdflRate = taxablePreTax > 0 ? (ndflAmount / taxablePreTax) : (progressiveOn ? getMarginalNdflRate(ytdBeforeMonth) : ndflRate);
+
   const totalPreTax = Math.round(taxablePreTax + tripAllowanceFree + extrasTaxFree + sideJobsPreTax);
   const totalNet = Math.round(taxablePreTax - ndflAmount + tripAllowanceFree + extrasTaxFree + sideJobsNet);
 
   const advanceDate = getResolvedPayoutDate(year, month, 'advance');
   const salaryDate = getResolvedPayoutDate(year, month, 'salary');
 
-  const baseNet = Math.round(baseAfterDedPreTax * (1 - ndflRate));
+  const ytdForAdv = ytdBeforeMonth + vacationPayPreTax;
+  const baseNet = progressiveOn
+    ? Math.max(0, Math.round(baseAfterDedPreTax - calcProgressiveNdfl(ytdForAdv, baseAfterDedPreTax).tax))
+    : Math.round(baseAfterDedPreTax * (1 - ndflRate));
+
   let advanceNet = 0;
   if (s.advanceMode === 'days') {
-    advanceNet = Math.min(baseNet, Math.round(Math.max(0, advanceFirstHalfPreTax) * (1 - ndflRate)));
+    const advPre = Math.max(0, advanceFirstHalfPreTax);
+    const advTax = progressiveOn ? calcProgressiveNdfl(ytdForAdv, advPre).tax : (advPre * ndflRate);
+    advanceNet = Math.min(baseNet, Math.round(advPre - advTax));
   } else if (s.advanceMode === 'percent') {
     const pct = Math.max(1, Math.min(99, Number(s.advancePercent) || 50)) / 100;
     advanceNet = Math.round(baseNet * pct);
@@ -643,24 +896,42 @@ function calculateMonth(year, month) {
   }
 
   const untaxedTotal = Math.round(tripAllowanceFree + extrasTaxFree);
-  const salaryNet = Math.max(0, workTaxableNet - advanceNet);
-  const advancePreTax = Math.round(advanceNet / (1 - ndflRate));
-  const salaryPreTax = Math.max(0, Math.round(workTaxablePreTax) - advancePreTax);
+  const salaryNet = Math.max(0, nonVacWorkTaxableNet - advanceNet);
+  const advancePreTax = progressiveOn
+    ? Math.round(grossUpProgressive(ytdForAdv, advanceNet))
+    : (ndflRate < 1 ? Math.round(advanceNet / (1 - ndflRate)) : advanceNet);
+  const salaryPreTax = Math.max(0, Math.round(nonVacWorkTaxablePreTax) - advancePreTax);
   const scholarship = getScholarshipForMonth(year, month);
+
+  const vacPayoutDate = vacationCalDays > 0 ? getVacationPayoutDateForMonth(year, month) : null;
+  const vacation = vacationCalDays > 0 ? {
+    hasVacation: true,
+    calDays: vacationCalDays,
+    missedWorkDays: vacationMissedWorkDays,
+    payoutDate: vacPayoutDate,
+    autoPreTax: Math.round(vacationAutoPreTax),
+    autoNet: Math.round(vacationAutoPreTax - (progressiveOn ? calcProgressiveNdfl(ytdBeforeMonth, vacationAutoPreTax).tax : vacationAutoPreTax * ndflRate)),
+    preTax: Math.round(vacationPayPreTax),
+    net: vacationPayNet,
+    ndfl: vacationNdfl,
+    isAmountOverride,
+    overrideInputMode: vacOverrideInputMode,
+    note: (vacOv && vacOv.note) ? String(vacOv.note).trim() : ''
+  } : { hasVacation: false, calDays: 0, missedWorkDays: 0, payoutDate: null, autoPreTax: 0, autoNet: 0, preTax: 0, net: 0, ndfl: 0, isAmountOverride: false, overrideInputMode: 'net', note: '' };
 
   return {
     year, month, rfWorkdays, rfShortenedCount, dailyNorm, rfNormHours,
     scheduledTotalHours, shiftBreakdownMap, workedRatio,
     dailyRatePreTax, dailyRateNet, hourlyRatePreTax, hourlyRateNet,
     workedDays, workedHours, workedFirstHalf, unpaidDays, unpaidDedPreTax,
-    vacationCalDays, vacationMissedWorkDays, vacationDedPreTax, vacationPayPreTax,
+    vacationCalDays, vacationMissedWorkDays, vacationDedPreTax, vacationPayPreTax, vacationPayNet, vacation,
     sickCalDays, sickMissedWorkDays, sickDedPreTax, sickPayPreTax,
     customShiftAdjPreTax, customShiftCount,
     compUsed, tripDays, tripAllowanceFree, tripAllowanceTaxable,
-    overtimeHours, overtimePreTax, overtimeNet: overtimePreTax * (1 - ndflRate),
+    overtimeHours, overtimePreTax, overtimeNet: overtimePreTax * (1 - effectiveNdflRate),
     overtimeH15, overtimeH20, overtimeH10, overtimeList,
     weekendWorkPreTax, extras, extrasTaxablePreTax, extrasTaxFree, extrasPreTax, extrasNet, untaxedTotal,
-    basePayPreTax, baseAfterDedPreTax, taxablePreTax, ndflAmount, totalPreTax, totalNet,
+    basePayPreTax, baseAfterDedPreTax, taxablePreTax, ndflAmount, effectiveNdflRate, progressiveInfo, totalPreTax, totalNet,
     advanceDate, salaryDate, advanceNet, salaryNet, advancePreTax, salaryPreTax,
     scholarship,
     nightHours, dayHours: Math.max(0, workedHours - nightHours), nightShiftsCount, nightPayPreTax,

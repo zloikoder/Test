@@ -1,4 +1,4 @@
-const APP_VERSION = '7.7.2';
+const APP_VERSION = '7.7.3';
 
 const HTML_ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 function escHtml(str) {
@@ -57,7 +57,10 @@ const DEFAULT_STATE = {
     nightHourlyPercent: 20,
     nightHourlyRate: 150,
     nightFixedAmount: 1000,
-    holidayPayMode: '2x'
+    holidayPayMode: '2x',
+    progressiveNdflEnabled: false,
+    progressiveNdflPriorIncome: 0,
+    progressiveNdflStartMonth: 0
   },
   shiftTemplates: structuredClone(DEFAULT_SHIFT_TEMPLATES),
   cellView: {
@@ -78,6 +81,7 @@ const DEFAULT_STATE = {
   payoutDateOverrides: {},
   actualReceived: {},
   scholarshipOverrides: {},
+  vacationOverrides: {},
   sideJobs: []
 };
 
@@ -117,6 +121,7 @@ function normalizeState(p) {
     payoutDateOverrides: isPlainObject(p.payoutDateOverrides) ? p.payoutDateOverrides : {},
     actualReceived: isPlainObject(p.actualReceived) ? p.actualReceived : {},
     scholarshipOverrides: isPlainObject(p.scholarshipOverrides) ? p.scholarshipOverrides : {},
+    vacationOverrides: isPlainObject(p.vacationOverrides) ? p.vacationOverrides : {},
     sideJobs: Array.isArray(p.sideJobs) ? p.sideJobs : []
   };
   let vy = Number(merged.viewYear);
@@ -144,6 +149,10 @@ function normalizeState(p) {
   merged.settings.nightHourlyRate = Math.max(0, parseNumberOrDefault(merged.settings.nightHourlyRate, 150));
   merged.settings.nightFixedAmount = Math.max(0, parseNumberOrDefault(merged.settings.nightFixedAmount, 1000));
   merged.settings.holidayPayMode = ['1x', '1.5x', '2x', '1x_comp'].includes(merged.settings.holidayPayMode) ? merged.settings.holidayPayMode : '2x';
+  merged.settings.progressiveNdflEnabled = !!merged.settings.progressiveNdflEnabled;
+  merged.settings.progressiveNdflPriorIncome = Math.max(0, parseNumberOrDefault(merged.settings.progressiveNdflPriorIncome, 0));
+  const rawPsm = parseNumberOrDefault(merged.settings.progressiveNdflStartMonth, 0);
+  merged.settings.progressiveNdflStartMonth = rawPsm < 0 ? -1 : Math.max(0, Math.min(11, Math.trunc(rawPsm)));
   merged.viewYear = vy;
   merged.viewMonth = vm;
   return merged;
@@ -958,6 +967,15 @@ function openHelp(topicKey) {
   } else if (topicKey === 'payout_scheme') {
     title = 'Схема выплат аванса';
     body = `<p>• <strong>По дням (1–15 / 16–31)</strong> — строго по отработанным дням первой половины месяца.<br/>• <strong>Процент (%)</strong> — любой свой процент от 1 до 99% (например, 40% или 50%).<br/>• <strong>Фиксированная сумма (₽)</strong> — фиксированный аванс, а всё остальное приходит в ЗП.</p>`;
+  } else if (topicKey === 'progressive_ndfl') {
+    title = 'Прогрессивная шкала НДФЛ РФ';
+    body = `<p>Налог считается <strong>нарастающим итогом</strong> с начала года по ступеням (ст. 224 НК РФ):<br/>
+      • до 2,4 млн ₽ — <strong>13%</strong><br/>
+      • от 2,4 до 5 млн ₽ — <strong>15%</strong><br/>
+      • от 5 до 20 млн ₽ — <strong>18%</strong><br/>
+      • от 20 до 50 млн ₽ — <strong>20%</strong><br/>
+      • свыше 50 млн ₽ — <strong>22%</strong></p>
+      <p>Повышенная ставка применяется <strong>только к сумме превышения</strong> порога. Если ты начал вести учёт не с января, укажи накопленный доход до старта учёта и месяц старта (или режим «Только ручная сумма»).</p>`;
   } else if (topicKey === 'prod_calendar') {
     title = 'Производственный календарь РФ';
     body = `<p>Вшиты официальные календари РФ на <strong>2026 год</strong> (Пост. № 1466) и <strong>2027 год</strong> (Пост. № 1187), включая рабочую субботу 20 февраля 2027, переносы 31 декабря и все сокращённые предпраздничные дни (−1ч).</p>`;
@@ -1158,6 +1176,8 @@ function renderCalendarTab() {
     if (adv.actualStr.startsWith(curPrefix)) addP(adv.actualStr, 'Аванс', `${rKey}:advance`);
     const sal = getResolvedPayoutDate(ry, rm, 'salary');
     if (sal.actualStr.startsWith(curPrefix)) addP(sal.actualStr, 'ЗП', `${rKey}:salary`);
+    const vacP = getVacationPayoutDateForMonth(ry, rm);
+    if (vacP && vacP.actualStr.startsWith(curPrefix)) addP(vacP.actualStr, 'Отпускные', `${rKey}:vacation`);
   }
   for (const [mKey, ovObj] of Object.entries(state.payoutDateOverrides || {})) {
     if (ovObj?.advance?.date && ovObj.advance.date.startsWith(curPrefix)) {
@@ -1390,7 +1410,7 @@ function renderMoneyTab() {
   const monthKey = `${y}-${pad2(m + 1)}`;
   const rec = state.actualReceived[monthKey] || { advance: '', salary: '' };
   const isNet = mode === 'net';
-  const ndflMult = isNet ? (1 - getNdflRate()) : 1;
+  const ndflMult = isNet ? (1 - calc.effectiveNdflRate) : 1;
   const includeSchol = calc.scholarship.enabled && !!state.settings.scholarshipIncludeInMoney;
   const displayTotalNet = calc.totalNet + (includeSchol ? calc.scholarship.amount : 0);
   const displayTotalPreTax = calc.totalPreTax + (includeSchol ? calc.scholarship.amount : 0);
@@ -1433,7 +1453,9 @@ function renderMoneyTab() {
             <button class="help-btn" data-help="hours_norm">?</button>
           </div>
           <span class="font-extrabold" style="font-size:17px;">${hoursToCleanStr(calc.workedHours)} / ${calc.rfNormHours}ч</span>
-          <span class="text-xs text-muted">НДФЛ ${getNdflPercent()}%</span>
+          <span class="text-xs text-muted">${calc.progressiveInfo.enabled
+            ? `НДФЛ ${calc.progressiveInfo.effectivePct}%${calc.progressiveInfo.breakdown.length > 1 ? ` (${calc.progressiveInfo.breakdown.map(b => b.pct + '%').join('→')})` : ' (прогр.)'}`
+            : `НДФЛ ${getNdflPercent()}%`}</span>
         </div>
       </div>
 
@@ -1480,7 +1502,7 @@ function renderMoneyTab() {
         <span class="title-left">Выплаты <button class="help-btn" data-help="payout_scheme">?</button>${!isPro() ? '<button type="button" class="pro-badge pro-badge-btn" data-open-pro="Премии и компенсации">PRO</button>' : ''}</span>
         <div style="display:flex;align-items:center;gap:6px;">
           <button id="btn-add-sidejob" class="btn btn-soft btn-sm">+ Подработка</button>
-          <button id="btn-add-extra" class="btn btn-soft btn-sm">+ Премия</button>
+          <button id="btn-add-extra" class="btn btn-soft btn-sm">+ Выплата</button>
         </div>
       </div>
       <div class="list-item">
@@ -1503,6 +1525,18 @@ function renderMoneyTab() {
           <button data-edit-payout="salary" class="btn btn-soft btn-sm" style="margin-top:4px;">Изменить дату</button>
         </div>
       </div>
+      ${calc.vacation.hasVacation ? `
+        <div class="list-item" style="padding:9px 10px;">
+          <button type="button" data-edit-vacation="1" style="flex:1;min-width:0;border:none;background:transparent;padding:0;cursor:pointer;font-family:inherit;text-align:left;">
+            <div class="font-bold text-sm" style="color:var(--text);">🏖 Отпускные • ${formatRuDate(calc.vacation.payoutDate.actualStr)}</div>
+            <div class="text-xs text-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${calc.vacation.calDays} дн.${calc.vacation.payoutDate.manual ? ' • дата вручную' : (calc.vacation.payoutDate.shifted ? ` • перенос с ${formatRuDate(calc.vacation.payoutDate.originalStr)}` : ' • за 3 дня до отпуска')}${calc.vacation.isAmountOverride ? ' • сумма вручную' : ''}${calc.vacation.note ? ` • ${escHtml(calc.vacation.note)}` : ''}</div>
+          </button>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+            <span class="font-extrabold text-emerald">+${formatMoney(isNet ? calc.vacation.net : calc.vacation.preTax)}</span>
+            <button type="button" data-edit-vacation="1" class="btn btn-soft btn-sm" title="Изменить дату или сумму отпускных">✎</button>
+          </div>
+        </div>
+      ` : ''}
       ${calc.extras.map((ex, idx) => {
         const taxShort = ex.taxMode === 'none' ? 'без НДФЛ' : (ex.taxMode === 'partial' ? `частичный НДФЛ (без налога ${formatMoney(ex.taxFree)})` : 'с НДФЛ');
         const prShort = ex.ratio < 0.999 ? ` • ${Math.round(ex.ratio * 100)}%` : '';
@@ -1606,7 +1640,7 @@ function renderMoneyTab() {
       <div class="row-between text-sm"><span class="text-muted">Базовый оклад / ставка</span><span class="font-bold">${formatMoney(calc.basePayPreTax * ndflMult)}</span></div>
       ${calc.customShiftAdjPreTax !== 0 ? `<div class="row-between text-sm"><span class="text-primary">Неполные / свои смены (${calc.customShiftCount} дн.)</span><span class="font-bold ${calc.customShiftAdjPreTax > 0 ? 'text-emerald' : 'text-amber'}">${calc.customShiftAdjPreTax > 0 ? '+' : ''}${formatMoney(calc.customShiftAdjPreTax * ndflMult)}</span></div>` : ''}
       ${calc.unpaidDays > 0 ? `<div class="row-between text-sm"><span class="text-amber">За свой счёт (${calc.unpaidDays} дн.)</span><span class="font-bold text-amber">−${formatMoney(calc.unpaidDedPreTax * ndflMult)}</span></div>` : ''}
-      ${calc.vacationCalDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Отпуск: вычет (${calc.vacationMissedWorkDays} раб. дн.)</span><span class="font-bold text-rose">−${formatMoney(calc.vacationDedPreTax * ndflMult)}</span></div><div class="row-between text-sm"><span class="text-emerald">Отпускные (оценка, ${calc.vacationCalDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.vacationPayPreTax * ndflMult)}</span></div>` : ''}
+      ${calc.vacationCalDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Отпуск: вычет (${calc.vacationMissedWorkDays} раб. дн.)</span><span class="font-bold text-rose">−${formatMoney(calc.vacationDedPreTax * ndflMult)}</span></div><div class="row-between text-sm"><span class="text-emerald">Отпускные (${calc.vacation.isAmountOverride ? 'вручную' : 'оценка'}, ${calc.vacationCalDays} дн. • ${formatRuDate(calc.vacation.payoutDate.actualStr)})</span><span class="font-bold text-emerald">+${formatMoney(isNet ? calc.vacation.net : calc.vacation.preTax)}</span></div>` : ''}
       ${calc.sickCalDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Больничный: вычет (${calc.sickMissedWorkDays} раб. дн.)</span><span class="font-bold text-rose">−${formatMoney(calc.sickDedPreTax * ndflMult)}</span></div><div class="row-between text-sm"><span class="text-emerald">Больничный (оценка 80%, ${calc.sickCalDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.sickPayPreTax * ndflMult)}</span></div>` : ''}
       ${calc.compUsed > 0 ? `<div class="row-between text-xs text-muted" style="background:var(--surface-2);padding:7px 10px;border-radius:10px;"><span>Отгулы (${calc.compUsed} дн.)</span><span class="font-bold text-emerald">${state.settings.payType === 'salary' ? 'Оклад не уменьшается (ТК РФ)' : 'Оплата не уменьшается'}</span></div>` : ''}
       ${calc.weekendWorkPreTax > 0 ? `<div class="row-between text-sm"><span class="text-muted">Выходы в выходные</span><span class="font-bold text-emerald">+${formatMoney(calc.weekendWorkPreTax * ndflMult)}</span></div>` : ''}
@@ -1614,6 +1648,7 @@ function renderMoneyTab() {
       ${calc.holidayWorkDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">🎉 Праздники РФ (${calc.holidayWorkDays} дн.)</span><span class="font-bold text-emerald">${calc.holidayWorkPreTax > 0 ? `+${formatMoney(calc.holidayWorkPreTax * ndflMult)}` : (state.settings.holidayPayMode === '1x_comp' ? '1× + отгул' : '1×')}</span></div>` : ''}
       ${calc.sideJobs.length > 0 ? `<div class="row-between text-sm"><span class="text-muted">🛠️ Подработки (${calc.sideJobs.length}${calc.sideJobsHours > 0 ? ` • ${calc.sideJobsHours} ч` : ''})</span><span class="font-bold text-emerald">+${formatMoney(isNet ? calc.sideJobsNet : calc.sideJobsPreTax)}</span></div>` : ''}
       ${calc.tripDays > 0 ? `<div class="row-between text-sm"><span class="text-muted">Командировочные суточные (${calc.tripDays} дн.)</span><span class="font-bold text-emerald">+${formatMoney(calc.tripAllowanceFree + calc.tripAllowanceTaxable * ndflMult)}</span></div>` : ''}
+      ${calc.progressiveInfo.enabled ? `<div class="row-between text-xs text-muted" style="background:var(--surface-2);padding:7px 10px;border-radius:10px;gap:8px;"><span>📊 Прогрессивный НДФЛ (с начала года: ${formatMoney(calc.progressiveInfo.ytdAfter)}${calc.progressiveInfo.breakdown.length ? ` • ${calc.progressiveInfo.breakdown.map(b => b.pct + '%').join(' + ')}` : ''})</span><span class="font-bold text-rose" style="flex-shrink:0;">−${formatMoney(calc.ndflAmount)}</span></div>` : ''}
       ${includeSchol ? `<div class="row-between text-xs text-muted" style="background:var(--surface-2);padding:7px 10px;border-radius:10px;"><span>🎓 Стипендия (без НДФЛ, учтена в итоге)</span><span class="font-bold text-emerald">+${formatMoney(calc.scholarship.amount)}</span></div>` : ''}
     </div>
 
@@ -2076,6 +2111,117 @@ function openSideJobModal(editItem = null) {
   draw();
 }
 
+function openVacationPayoutModal(year, month) {
+  const monthKey = `${year}-${pad2(month + 1)}`;
+  const calc = calculateMonth(year, month);
+  if (!calc.vacation || !calc.vacation.hasVacation) return;
+  const vac = calc.vacation;
+  const existing = (state.vacationOverrides && isPlainObject(state.vacationOverrides[monthKey])) ? state.vacationOverrides[monthKey] : {};
+
+  let dateVal = vac.payoutDate.actualStr;
+  let customDate = !!existing.date;
+  let useManualAmount = vac.isAmountOverride;
+  let inputMode = vac.overrideInputMode || 'net';
+  let amountVal = vac.isAmountOverride ? Number(existing.amount) : (inputMode === 'pretax' ? vac.autoPreTax : vac.autoNet);
+  let noteVal = vac.note || '';
+
+  const draw = () => {
+    const autoDate = getAutoVacationPayoutDate(vac.payoutDate.periodStartDate);
+    const hasAnyOverride = customDate || useManualAmount || !!(noteVal || '').trim();
+    const head = `<div class="row-between"><h3 style="margin:0;font-size:17px;font-weight:800;">🏖 Отпускные • ${MONTH_NAMES[month]} ${year}</h3><button class="btn btn-ghost btn-sm" id="m-close">✕</button></div>`;
+    const body = `
+      <div class="stack">
+        <div class="field">
+          <label>Дата выплаты отпускных</label>
+          <button id="vac-date-btn" class="picker-btn"><span>${formatRuDateFull(dateVal)}</span><span>📅</span></button>
+          <div class="text-xs text-muted" style="margin-top:4px;">По ТК РФ (за 3 дн. до начала отпуска): <strong>${formatRuDateFull(autoDate.actualStr)}</strong>${autoDate.shifted ? ` (перенос с ${formatRuDate(autoDate.originalStr)})` : ''}.</div>
+        </div>
+
+        <div class="switch-row" id="vac-manual-sw">
+          <span class="text-sm font-bold">Указать сумму вручную (по бухгалтерии)</span>
+          <div class="switch ${useManualAmount ? 'on' : ''}"></div>
+        </div>
+
+        ${useManualAmount ? `
+          <div class="stack" style="padding:11px;border-radius:16px;background:var(--surface-2);gap:8px;">
+            <div class="segmented" style="background:var(--surface);">
+              <button class="seg-btn ${inputMode === 'net' ? 'active' : ''}" data-vac-im="net">На руки</button>
+              <button class="seg-btn ${inputMode === 'pretax' ? 'active' : ''}" data-vac-im="pretax">До НДФЛ</button>
+            </div>
+            <div class="field">
+              <label>Сумма отпускных (${inputMode === 'net' ? 'на руки' : 'до НДФЛ'})</label>
+              <button id="vac-amt-btn" class="num-field" style="background:var(--surface);"><span>${Number(amountVal).toLocaleString('ru-RU')}</span><span class="nf-unit">₽</span></button>
+            </div>
+          </div>
+        ` : `
+          <div class="text-xs text-muted" style="padding:9px 11px;border-radius:12px;background:var(--surface-2);">
+            Авторасчёт за ${vac.calDays} дн.: <strong class="text-emerald">${formatMoney(vac.autoNet)} на руки</strong> (${formatMoney(vac.autoPreTax)} до НДФЛ).
+          </div>
+        `}
+
+        <div class="field">
+          <label>Комментарий (необязательно)</label>
+          <input id="vac-note" type="text" enterkeyhint="done" class="input" value="${escHtml(noteVal)}" placeholder="Например, расчёт по среднему за 12 мес." />
+        </div>
+      </div>
+    `;
+    const foot = `
+      <div style="display:flex;gap:8px;">
+        <button id="vac-save" class="btn btn-primary btn-confirm" style="flex:1;">Сохранить</button>
+        ${hasAnyOverride ? `<button id="vac-reset" class="btn btn-danger btn-confirm">Сброс авто</button>` : ''}
+      </div>
+    `;
+
+    showModal(head, body, foot, () => {
+      const sync = () => { const el = document.getElementById('vac-note'); if (el) noteVal = el.value; };
+      document.getElementById('m-close').onclick = closeModal;
+      document.getElementById('vac-date-btn').onclick = () => {
+        sync();
+        openDatePicker(dateVal, 'Дата выплаты отпускных', v => { dateVal = v; customDate = (v !== autoDate.actualStr); draw(); });
+      };
+      document.getElementById('vac-manual-sw').onclick = () => {
+        sync();
+        useManualAmount = !useManualAmount;
+        if (useManualAmount && (!amountVal || amountVal <= 0)) {
+          amountVal = inputMode === 'pretax' ? vac.autoPreTax : vac.autoNet;
+        }
+        draw();
+      };
+      document.querySelectorAll('[data-vac-im]').forEach(b => {
+        b.onclick = () => { sync(); inputMode = b.dataset.vacIm; draw(); };
+      });
+      const amtBtn = document.getElementById('vac-amt-btn');
+      if (amtBtn) amtBtn.onclick = () => {
+        sync();
+        openNumPad({ title: 'Сумма отпускных', unit: '₽', value: amountVal, min: 0, onConfirm: v => { amountVal = v; draw(); } });
+      };
+      const rst = document.getElementById('vac-reset');
+      if (rst) {
+        rst.onclick = () => {
+          if (state.vacationOverrides) delete state.vacationOverrides[monthKey];
+          saveState(); closeModal(); render(); showToast('Возвращён авторасчёт отпускных');
+        };
+      }
+      document.getElementById('vac-save').onclick = () => {
+        sync();
+        if (!isPlainObject(state.vacationOverrides)) state.vacationOverrides = {};
+        const cleanNote = (noteVal || '').trim();
+        const payload = {};
+        if (customDate && dateVal !== autoDate.actualStr) payload.date = dateVal;
+        if (useManualAmount) {
+          payload.amount = Math.max(0, Number(amountVal) || 0);
+          payload.inputMode = inputMode;
+        }
+        if (cleanNote) payload.note = cleanNote;
+        if (Object.keys(payload).length === 0) delete state.vacationOverrides[monthKey];
+        else state.vacationOverrides[monthKey] = payload;
+        saveState(); closeModal(); render(); showToast('Параметры отпускных сохранены');
+      };
+    });
+  };
+  draw();
+}
+
 function openScholarshipOverrideModal(year, month) {
   const monthKey = `${year}-${pad2(month + 1)}`;
   const cur = getScholarshipForMonth(year, month);
@@ -2496,8 +2642,9 @@ function getTemplateMetaText(t) {
   const parts = [
     `${t.start}–${t.end} (${minsToCleanStr(netMins)})`,
     lunch > 0 ? `обед ${lunch} мин` : 'без обеда',
-    t.payMode === 'full' ? 'без вычета' : 'пересчёт по часам'
-  ];
+    t.payMode === 'full' ? 'без вычета' : 'пересчёт по часам',
+    t.shiftPeriod === 'night' ? '🌙 ночная' : null
+  ].filter(Boolean);
   return parts.join(' • ');
 }
 
@@ -2562,8 +2709,8 @@ function openShiftTemplateModal(editTpl = null) {
       document.querySelectorAll('[data-tpl-emo]').forEach(b => { b.onclick = () => { sync(); emoji = b.dataset.tplEmo; draw(); }; });
       document.querySelectorAll('[data-tpl-pm]').forEach(b => { b.onclick = () => { sync(); payMode = b.dataset.tplPm; draw(); }; });
       document.querySelectorAll('[data-tpl-sp]').forEach(b => { b.onclick = () => { sync(); shiftPeriod = b.dataset.tplSp; draw(); }; });
-      document.getElementById('tpl-st').onclick = () => { sync(); openTimePicker(start, 'Начало смены', v => { start = v; draw(); }); };
-      document.getElementById('tpl-en').onclick = () => { sync(); openTimePicker(end, 'Конец смены', v => { end = v; draw(); }); };
+      document.getElementById('tpl-st').onclick = () => { sync(); openTimePicker(start, 'Начало смены', v => { start = v; const nH = getNightHoursInShift(start, end, lunch); if (nH >= 2) shiftPeriod = 'night'; else if (nH === 0) shiftPeriod = 'day'; draw(); }); };
+      document.getElementById('tpl-en').onclick = () => { sync(); openTimePicker(end, 'Конец смены', v => { end = v; const nH = getNightHoursInShift(start, end, lunch); if (nH >= 2) shiftPeriod = 'night'; else if (nH === 0) shiftPeriod = 'day'; draw(); }); };
       document.getElementById('tpl-lu').onclick = () => { sync(); openNumPad({ title: 'Обед', unit: 'мин', value: lunch, max: 240, onConfirm: v => { lunch = v; draw(); } }); };
 
       const delBtn = document.getElementById('tpl-del');
@@ -2623,9 +2770,11 @@ function openDayModal(dateStr, isPeriod = false) {
   let csName = ov.customName || 'Полдня';
   let csStart = ov.customStart || '08:00', csEnd = ov.customEnd || '12:00', csLunch = Number(ov.customLunch) || 0;
   let csPayMode = ov.customPayMode || 'prorate'; // 'prorate' | 'full'
-  let csShiftPeriod = ov.shiftPeriod || 'day';
+  let csShiftPeriod = ov.shiftPeriod || (getNightHoursInShift(csStart, csEnd, csLunch) >= 2 ? 'night' : 'day');
   let csColor = ov.customColor || state.colors.custom_shift, csEmoji = ov.customEmoji || state.emojis.custom_shift;
   let editingTplId = null;
+  const initVacMonthKey = `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}`;
+  let vacPayoutDateVal = (state.vacationOverrides && state.vacationOverrides[initVacMonthKey]?.date) || '';
 
   const existingComp = state.compOffs.find(c => c.usedDate === dateStr);
   if (existingComp && !note) note = existingComp.reason;
@@ -2638,7 +2787,15 @@ function openDayModal(dateStr, isPeriod = false) {
     const otCalc = calcOvertimeForDay(overtimeHours, overtimeRule, mCalc.hourlyRatePreTax, ndflRate);
     const csNetMins = Math.max(15, getShiftSpanMins(csStart, csEnd) - csLunch);
     const csNetH = csNetMins / 60;
-    const csDiffPreTax = csPayMode === 'full' ? 0 : (csNetH - (isScheduledWorkDay(dateStr) ? planInfo.netHours : 0)) * mCalc.hourlyRatePreTax;
+    const csScheduled = isScheduledWorkDay(dateStr);
+    const csDiffPreTax = csPayMode === 'full' ? 0 : (csNetH - (csScheduled ? planInfo.netHours : 0)) * mCalc.hourlyRatePreTax;
+    const csNightRes = calcShiftNightPay(csStart, csEnd, csLunch, mCalc.hourlyRatePreTax, csShiftPeriod);
+    const csDayPayForHol = state.settings.payType === 'salary'
+      ? Math.max(0, (csScheduled ? mCalc.dailyRatePreTax : 0) + csDiffPreTax)
+      : (state.settings.payType === 'hourly' ? csNetH * mCalc.hourlyRatePreTax : mCalc.dailyRatePreTax * (csPayMode === 'full' ? 1 : (planInfo.netHours > 0 ? csNetH / planInfo.netHours : 1)));
+    const holMode = state.settings.holidayPayMode || '2x';
+    const holExtraMult = holMode === '2x' ? 1 : (holMode === '1.5x' ? 0.5 : 0);
+    const csHolPay = (rf.isHoliday && holExtraMult > 0) ? csDayPayForHol * holExtraMult : 0;
 
     const btnDefs = [
       { v: 'default', l: 'По графику', col: c.work, emo: em.work },
@@ -2725,8 +2882,10 @@ function openDayModal(dateStr, isPeriod = false) {
                 <button class="seg-btn ${csShiftPeriod === 'night' ? 'active' : ''}" data-cssp="night">🌙 Ночная</button>
               </div>
             </div>
-            <div class="text-xs" style="padding:8px 10px;border-radius:12px;background:var(--surface);border:1px solid var(--border);">
-              <strong>${minsToSpacedStr(csNetMins)}</strong> из ${minsToSpacedStr(planInfo.netMins)} • Пересчёт: <strong class="${csDiffPreTax < 0 ? 'text-amber' : 'text-emerald'}">${csDiffPreTax > 0 ? '+' : ''}${formatMoney(csDiffPreTax)}</strong> до НДФЛ
+            <div class="text-xs" style="padding:8px 10px;border-radius:12px;background:var(--surface);border:1px solid var(--border);line-height:1.45;">
+              <div><strong>${minsToSpacedStr(csNetMins)}</strong> из ${minsToSpacedStr(planInfo.netMins)} • Пересчёт часов: <strong class="${csDiffPreTax < 0 ? 'text-amber' : 'text-emerald'}">${csDiffPreTax > 0 ? '+' : ''}${formatMoney(csDiffPreTax)}</strong> до НДФЛ</div>
+              ${csNightRes.isNight ? `<div style="margin-top:3px;">🌙 Ночные${csNightRes.nightHours > 0 ? ` (${hoursToCleanStr(csNightRes.nightHours)})` : ''}: <strong class="text-emerald">+${formatMoney(csNightRes.payPreTax)}</strong> до НДФЛ${csNightRes.mode === 'fixed' ? ' (фикс)' : ''}</div>` : ''}
+              ${csHolPay > 0 ? `<div style="margin-top:3px;">🎉 Праздник РФ (${holMode}): <strong class="text-emerald">+${formatMoney(csHolPay)}</strong> до НДФЛ</div>` : ''}
             </div>
             ${editingTplId ? `
               <div style="display:flex;gap:6px;">
@@ -2790,6 +2949,21 @@ function openDayModal(dateStr, isPeriod = false) {
                   ` : ''}
                 </div>
               ` : ''}
+            </div>
+          `;
+        })() : ''}
+
+        ${selStatus === 'vacation' ? (() => {
+          const vacStartRef = (d1Val && d2Val && d2Val < d1Val) ? d2Val : (d1Val || dateStr);
+          const autoVacP = getAutoVacationPayoutDate(vacStartRef);
+          const shownVacDate = vacPayoutDateVal || autoVacP.actualStr;
+          return `
+            <div class="stack" style="padding:11px;border-radius:16px;background:var(--surface-2);gap:6px;">
+              <div class="field">
+                <label>Дата выплаты отпускных</label>
+                <button type="button" id="m-vacpay-btn" class="picker-btn" style="background:var(--surface);"><span>${formatRuDateFull(shownVacDate)}</span><span>📅</span></button>
+              </div>
+              <div class="text-xs text-muted">${vacPayoutDateVal ? 'Указана вручную' : (autoVacP.shifted ? `Авто за 3 дня до начала (перенос с ${formatRuDate(autoVacP.originalStr)})` : 'Авто за 3 календарных дня до начала отпуска')} • сумму можно скорректировать во вкладке «Деньги».</div>
             </div>
           `;
         })() : ''}
@@ -2866,7 +3040,7 @@ function openDayModal(dateStr, isPeriod = false) {
       document.querySelectorAll('[data-edit-tpl-inline]').forEach(b => {
         b.onclick = () => {
           const t = state.shiftTemplates.find(x => x.id === b.dataset.editTplInline);
-          if (t) { editingTplId = t.id; csName = t.name; csStart = t.start; csEnd = t.end; csLunch = Number(t.lunch) || 0; csPayMode = t.payMode || 'prorate'; csColor = t.color; csEmoji = t.emoji; draw(); }
+          if (t) { editingTplId = t.id; csName = t.name; csStart = t.start; csEnd = t.end; csLunch = Number(t.lunch) || 0; csPayMode = t.payMode || 'prorate'; csShiftPeriod = t.shiftPeriod || 'day'; csColor = t.color; csEmoji = t.emoji; draw(); }
         };
       });
       document.querySelectorAll('[data-cs-emo]').forEach(b => {
@@ -2881,7 +3055,7 @@ function openDayModal(dateStr, isPeriod = false) {
         if (t) {
           t.name = csName.trim() || 'Своя смена';
           t.start = csStart; t.end = csEnd; t.lunch = csLunch;
-          t.payMode = csPayMode; t.color = csColor; t.emoji = csEmoji;
+          t.payMode = csPayMode; t.shiftPeriod = csShiftPeriod; t.color = csColor; t.emoji = csEmoji;
           editingTplId = null;
           saveState(); draw(); showToast('Шаблон обновлён');
         }
@@ -2894,12 +3068,12 @@ function openDayModal(dateStr, isPeriod = false) {
       };
 
       const csSt = document.getElementById('cs-st'), csEn = document.getElementById('cs-en'), csLu = document.getElementById('cs-lu'), csSaveTpl = document.getElementById('cs-save-tpl');
-      if (csSt) csSt.onclick = () => { syncInputs(); openTimePicker(csStart, 'Начало смены', v => { csStart = v; draw(); }); };
-      if (csEn) csEn.onclick = () => { syncInputs(); openTimePicker(csEnd, 'Конец смены', v => { csEnd = v; draw(); }); };
+      if (csSt) csSt.onclick = () => { syncInputs(); openTimePicker(csStart, 'Начало смены', v => { csStart = v; const nH = getNightHoursInShift(csStart, csEnd, csLunch); if (nH >= 2) csShiftPeriod = 'night'; else if (nH === 0) csShiftPeriod = 'day'; draw(); }); };
+      if (csEn) csEn.onclick = () => { syncInputs(); openTimePicker(csEnd, 'Конец смены', v => { csEnd = v; const nH = getNightHoursInShift(csStart, csEnd, csLunch); if (nH >= 2) csShiftPeriod = 'night'; else if (nH === 0) csShiftPeriod = 'day'; draw(); }); };
       if (csLu) csLu.onclick = () => { syncInputs(); openNumPad({ title: 'Обед', unit: 'мин', value: csLunch, max: 240, onConfirm: v => { csLunch = v; draw(); } }); };
       if (csSaveTpl) csSaveTpl.onclick = () => {
         syncInputs();
-        state.shiftTemplates.push({ id: 'tpl_' + Date.now(), name: csName.trim() || 'Своя смена', start: csStart, end: csEnd, lunch: csLunch, color: csColor, emoji: csEmoji, payMode: csPayMode });
+        state.shiftTemplates.push({ id: 'tpl_' + Date.now(), name: csName.trim() || 'Своя смена', start: csStart, end: csEnd, lunch: csLunch, color: csColor, emoji: csEmoji, payMode: csPayMode, shiftPeriod: csShiftPeriod });
         saveState(); draw(); showToast('Шаблон смены сохранён');
       };
       document.querySelectorAll('[data-cspm]').forEach(b => { b.onclick = () => { syncInputs(); csPayMode = b.dataset.cspm; draw(); }; });
@@ -2919,6 +3093,17 @@ function openDayModal(dateStr, isPeriod = false) {
       document.querySelectorAll('[data-coid]').forEach(b => { b.onclick = () => { syncInputs(); selectedCompId = b.dataset.coid; draw(); }; });
       document.querySelectorAll('[data-wmode]').forEach(b => { b.onclick = () => { syncInputs(); weekendPayMode = b.dataset.wmode; draw(); }; });
       document.querySelectorAll('[data-otr]').forEach(b => { b.onclick = () => { syncInputs(); overtimeRule = b.dataset.otr; draw(); }; });
+
+      const vacPayBtn = document.getElementById('m-vacpay-btn');
+      if (vacPayBtn) vacPayBtn.onclick = () => {
+        syncInputs();
+        const vacStartRef = (d1Val && d2Val && d2Val < d1Val) ? d2Val : (d1Val || dateStr);
+        const autoVacP = getAutoVacationPayoutDate(vacStartRef);
+        openDatePicker(vacPayoutDateVal || autoVacP.actualStr, 'Дата выплаты отпускных', v => {
+          vacPayoutDateVal = (v === autoVacP.actualStr) ? '' : v;
+          draw();
+        });
+      };
 
       const bD1 = document.getElementById('m-d1-btn'), bD2 = document.getElementById('m-d2-btn');
       const openPeriodRange = () => {
@@ -2977,6 +3162,11 @@ function openDayModal(dateStr, isPeriod = false) {
             state.overrides[ds] = entry;
           }
           cur.setDate(cur.getDate() + 1); cnt++;
+        }
+        if (selStatus === 'vacation' && vacPayoutDateVal) {
+          const vacKey = `${from.getFullYear()}-${pad2(from.getMonth() + 1)}`;
+          if (!isPlainObject(state.vacationOverrides)) state.vacationOverrides = {};
+          state.vacationOverrides[vacKey] = { ...(state.vacationOverrides[vacKey] || {}), date: vacPayoutDateVal };
         }
         saveState(); closeModal(); render(); showToast(cnt > 1 ? `Сохранено дней: ${cnt}` : 'Сохранено');
       };
@@ -3108,6 +3298,33 @@ function renderSettingsTab() {
         <div class="field"><label>Сумма</label><button id="s-rate-btn" class="num-field"><span>${Number(s.baseRate).toLocaleString('ru-RU')}</span><span class="nf-unit">₽</span></button></div>
         ${s.inputMode === 'pretax' ? `<div class="field"><label>НДФЛ</label><button id="s-ndfl-btn" class="num-field"><span>${getNdflPercent(s.ndflRate)}</span><span class="nf-unit">%</span></button></div>` : ''}
       </div>
+
+      <div class="switch-row" id="sw-prog-ndfl">
+        <span class="switch-label-wrap text-sm font-bold"><span>Прогрессивный НДФЛ РФ (от 2,4 млн ₽)</span><button class="help-btn" data-help="progressive_ndfl">?</button></span>
+        <div class="switch ${s.progressiveNdflEnabled ? 'on' : ''}"></div>
+      </div>
+      ${s.progressiveNdflEnabled ? (() => {
+        const ytdPrev = getYtdTaxableBeforeMonth(state.viewYear, state.viewMonth);
+        const curTierPct = Math.round(getMarginalNdflRate(ytdPrev) * 100);
+        const smVal = s.progressiveNdflStartMonth;
+        const smLabel = smVal < 0 ? 'Только ручная сумма' : MONTH_NAMES[smVal];
+        return `
+          <div class="stack" style="padding:10px;border-radius:14px;background:var(--surface-2);gap:8px;">
+            <div class="field">
+              <label>Накопленный доход до старта учёта / выбранного месяца</label>
+              <button id="s-prog-prior-btn" class="num-field" style="background:var(--surface);"><span>${Number(s.progressiveNdflPriorIncome).toLocaleString('ru-RU')}</span><span class="nf-unit">₽</span></button>
+            </div>
+            <div class="field">
+              <label>Считать месяцы приложения с</label>
+              <button id="s-prog-start-btn" class="picker-btn" style="background:var(--surface);"><span>${smLabel}</span><span>📅</span></button>
+            </div>
+            <div class="text-xs text-muted" style="line-height:1.45;">
+              Шкала: 13% до 2,4 млн • 15% (2,4–5) • 18% (5–20) • 20% (20–50) • 22% свыше 50 млн.<br/>
+              До ${MONTH_GEN[state.viewMonth]} ${state.viewYear}: <strong>${formatMoney(ytdPrev)}</strong> • ступень: <strong>${curTierPct}%</strong>.
+            </div>
+          </div>
+        `;
+      })() : ''}
 
       <div>
         <div class="text-xs font-bold text-muted" style="margin-bottom:6px;">Схема выплат аванса</div>
@@ -3523,6 +3740,9 @@ function bindEvents() {
     });
   });
   document.querySelectorAll('[data-del-extra]').forEach(b => { b.onclick = () => { state.extraPayouts = state.extraPayouts.filter(x => x.id !== b.dataset.delExtra); saveState(); render(); showToast('Удалено'); }; });
+  document.querySelectorAll('[data-edit-vacation]').forEach(b => {
+    b.onclick = () => openVacationPayoutModal(state.viewYear, state.viewMonth);
+  });
   document.querySelectorAll('[data-edit-scholarship]').forEach(b => {
     b.onclick = () => openScholarshipOverrideModal(state.viewYear, state.viewMonth);
   });
@@ -3640,6 +3860,37 @@ function bindEvents() {
   if (btnWst) btnWst.onclick = () => openTimePicker(state.settings.workStart, 'Начало смены', v => { state.settings.workStart = v; saveState(); render(); });
   if (btnWen) btnWen.onclick = () => openTimePicker(state.settings.workEnd, 'Конец смены', v => { state.settings.workEnd = v; saveState(); render(); });
   if (btnCst) btnCst.onclick = () => openDatePicker(state.settings.cycleStartDate, 'Дата 1-й смены цикла', v => { state.settings.cycleStartDate = v; saveState(); render(); });
+
+  const swProgNdfl = document.getElementById('sw-prog-ndfl');
+  if (swProgNdfl) swProgNdfl.onclick = e => {
+    if (e.target.closest('[data-help]')) return;
+    state.settings.progressiveNdflEnabled = !state.settings.progressiveNdflEnabled;
+    saveState(); render();
+  };
+  bindNumBtn('s-prog-prior-btn', 'Накопленный доход (до НДФЛ)', '₽', 'progressiveNdflPriorIncome', { min: 0, max: 999999999 });
+  const btnProgStart = document.getElementById('s-prog-start-btn');
+  if (btnProgStart) btnProgStart.onclick = () => {
+    const curSm = state.settings.progressiveNdflStartMonth;
+    showSubModal(
+      `<div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">С какого месяца суммировать?</h3><button class="btn btn-ghost btn-sm" id="psm-x">✕</button></div>`,
+      `<div class="stack" style="gap:8px;">
+         <button type="button" data-psm="-1" class="btn btn-sm ${curSm < 0 ? 'btn-primary' : 'btn-ghost'}" style="padding:10px;">Только введённая вручную сумма (до любого выбранного месяца)</button>
+         <div class="grid-3">
+           ${MONTH_NAMES.map((mn, idx) => `<button type="button" data-psm="${idx}" class="btn btn-sm ${curSm === idx ? 'btn-primary' : 'btn-ghost'}" style="padding:10px 4px;">${mn}</button>`).join('')}
+         </div>
+       </div>`,
+      '',
+      () => {
+        document.getElementById('psm-x').onclick = closeSubModal;
+        document.querySelectorAll('[data-psm]').forEach(b => {
+          b.onclick = () => {
+            state.settings.progressiveNdflStartMonth = Number(b.dataset.psm);
+            saveState(); closeSubModal(); render();
+          };
+        });
+      }
+    );
+  };
 
   const swAuto = document.getElementById('sw-autoshift');
   if (swAuto) swAuto.onclick = () => { state.settings.autoShiftPayouts = !state.settings.autoShiftPayouts; saveState(); render(); };
